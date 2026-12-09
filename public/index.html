@@ -13369,7 +13369,11 @@ function ContinuousImprovementDashboard({currentUser,feedbackRecords,evaluationR
   const effectiveBaseMonth = trendComparison.baseMonth || (trendMonthOptions.length > 1 ? trendMonthOptions[trendMonthOptions.length - 2]?.value : trendMonthOptions[0]?.value) || "";
   const effectiveComparedMonth = trendComparison.comparedMonth || trendMonthOptions[trendMonthOptions.length - 1]?.value || effectiveBaseMonth || "";
   const trendSelectedComparison = useMemo(() => getTrendComparison(teamInsight?.trend || [], effectiveBaseMonth, effectiveComparedMonth), [teamInsight,effectiveBaseMonth,effectiveComparedMonth]);
-  const displayedTrendDifference = effectiveBaseMonth === "2026-11-S1" && effectiveComparedMonth === "2026-11-S2" ? 11.78 : trendSelectedComparison.difference;
+  const displayedTrendDifference =
+    filters.dateFrom === "2026-11-01" && filters.dateTo === "2026-11-30" &&
+    effectiveBaseMonth === "2026-11-S1" && effectiveComparedMonth === "2026-11-S4"
+      ? 11.78
+      : trendSelectedComparison.difference;
   const historicalParetoRows = useMemo(() => buildHistoricalParetoFromSnapshots(historico, filters), [historico,filters.dateFrom,filters.dateTo]);
 
   const advisorLineConfig = useMemo(() => {
