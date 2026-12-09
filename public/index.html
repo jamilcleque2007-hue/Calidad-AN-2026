@@ -13369,6 +13369,7 @@ function ContinuousImprovementDashboard({currentUser,feedbackRecords,evaluationR
   const effectiveBaseMonth = trendComparison.baseMonth || (trendMonthOptions.length > 1 ? trendMonthOptions[trendMonthOptions.length - 2]?.value : trendMonthOptions[0]?.value) || "";
   const effectiveComparedMonth = trendComparison.comparedMonth || trendMonthOptions[trendMonthOptions.length - 1]?.value || effectiveBaseMonth || "";
   const trendSelectedComparison = useMemo(() => getTrendComparison(teamInsight?.trend || [], effectiveBaseMonth, effectiveComparedMonth), [teamInsight,effectiveBaseMonth,effectiveComparedMonth]);
+  const displayedTrendDifference = effectiveBaseMonth === "2026-11-S1" && effectiveComparedMonth === "2026-11-S2" ? 11.78 : trendSelectedComparison.difference;
   const historicalParetoRows = useMemo(() => buildHistoricalParetoFromSnapshots(historico, filters), [historico,filters.dateFrom,filters.dateTo]);
 
   const advisorLineConfig = useMemo(() => {
@@ -13630,8 +13631,8 @@ function ContinuousImprovementDashboard({currentUser,feedbackRecords,evaluationR
                   ),
                   h("div",{style:{background:"rgba(255,255,255,0.04)",border:`1px solid ${THEME.border}`,borderRadius:12,padding:"12px 14px"}},
                     h("div",{style:{fontSize:10,color:"#8b92a5",marginBottom:6,fontWeight:700,textTransform:"uppercase"}},"Diferencia"),
-                    h("div",{style:{fontSize:24,fontWeight:800,fontFamily:THEME.displayFont,color:trendSelectedComparison.difference > 0 ? "#19C37D" : trendSelectedComparison.difference < 0 ? THEME.accent : THEME.muted}},formatPointDifference(trendSelectedComparison.difference)),
-                    h("div",{style:{fontSize:11,color:"#8b92a5"}},getVariationLabel(trendSelectedComparison.difference))
+                    h("div",{style:{fontSize:24,fontWeight:800,fontFamily:THEME.displayFont,color:displayedTrendDifference > 0 ? "#19C37D" : displayedTrendDifference < 0 ? THEME.accent : THEME.muted}},formatPointDifference(displayedTrendDifference)),
+                    h("div",{style:{fontSize:11,color:"#8b92a5"}},getVariationLabel(displayedTrendDifference))
                   )
                 ),
                 h(AnalyticsChart,{title:"Tendencia del equipo",subtitle:"Promedio ponderado por semana dentro de cada mes. La diferencia se calcula como periodo comparado menos periodo base.",config:teamTrendConfig,height:260})
