@@ -12,7 +12,8 @@ import {
 import {
   getFirebaseBlobPlaybackUrl,
   isFirebaseBlobFile,
-  uploadAttachmentsToRealtimeDatabase
+  uploadAttachmentsToRealtimeDatabase,
+  uploadBufferToRealtimeDatabase
 } from "./fileBlobs.js";
 import {
   enrichEvaluationWithDirectDriveFolder,
@@ -3726,7 +3727,7 @@ export const gasHandlers = {
     return { ok: true, id };
   },
 
-  async uploadEvaluationAttachment(payload = {}) {
+  async uploadEvaluationAttachment(payload = {}, audioBuffer) {
     const currentUser = ensureCurrentUser(payload.currentUser);
     requireRoles(currentUser, ["admin", "analista", "formador", "supervisor", "coordinador"], "No tienes permisos para subir adjuntos de evaluaciones.");
     const id = normalizeId(payload.idEvaluacion || payload.id);
@@ -3749,7 +3750,16 @@ export const gasHandlers = {
         size: attachment.size || metadata.size || 0
       };
 
-      const storageResult = await uploadAttachmentsWithFirebaseFallback(current, [normalizedAttachment]);
+      const isBinary = Buffer.isBuffer(audioBuffer);
+      if (isBinary && ["supervisor", "coordinador"].includes(getRole(currentUser)) &&
+          normalizeText(current.auditorId || current.auditorUsuario) !== normalizeText(currentUser.usuario)) {
+        throw Object.assign(new Error("Solo puedes editar evaluaciones registradas por tu usuario."), { status: 403 });
+      }
+      const storageResult = isBinary && getDatabaseBackend() === "postgres"
+        ? { ok: true, savedFiles: [await uploadBufferToRealtimeDatabase(current, normalizedAttachment, audioBuffer)] }
+        : await uploadAttachmentsWithFirebaseFallback(current, [
+          isBinary ? { ...normalizedAttachment, base64: audioBuffer.toString("base64") } : normalizedAttachment
+        ]);
       const latest = await gasHandlers.getEvaluationRecordDetail(id) || current;
       const savedFiles = mergeFilesByIdentity(
         current.files,

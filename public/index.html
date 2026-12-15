@@ -1645,6 +1645,20 @@ function prepareEvaluationAttachmentMetadata(file, kind){
   };
 }
 
+async function uploadEvaluationWav(file, evaluationId, timeoutMs){
+  if (file.size > 50 * 1024 * 1024) throw new Error(`El audio ${file.name} supera el límite de 50 MiB.`);
+  const query = new URLSearchParams({fileName:file.name});
+  const response = await fetch(`/api/evaluations/${encodeURIComponent(evaluationId)}/audio?${query}`, {
+    method:"POST",
+    headers:{"content-type":"application/octet-stream"},
+    body:file,
+    signal:AbortSignal.timeout(timeoutMs)
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || !payload.result) throw new Error(payload.error || `No se pudo guardar ${file.name}.`);
+  return payload.result;
+}
+
 async function prepareEvaluationUploadAttachment(file, kind){
   if (!file) return null;
   const maxBytes = 8 * 1024 * 1024;
@@ -11430,7 +11444,7 @@ function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,current
     }));
   };
 
-  const uploadEvaluationAttachmentsInBackground = async(savedEvaluation, payload, pendingEvidenceFiles, pendingAudioFiles, closeAfterSave, startedAt) => {
+  const saveEvaluationAttachments = async(savedEvaluation, payload, pendingEvidenceFiles, pendingAudioFiles, startedAt) => {
     if (!savedEvaluation?.id) return;
     const attachmentStartedAt = logSaveSpeed("[SAVE_SPEED_DRIVE_FOLDER_START]", startedAt, {
       idEvaluacion: savedEvaluation.id,
@@ -11448,14 +11462,18 @@ function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,current
         const fileStartedAt = getSaveTimerNow();
         console.info(job.logStart, {service:"Backend/Drive",method:"/api/rpc",idEvaluacion:savedEvaluation.id,asesor:savedEvaluation.asesorNombre || payload.asesorNombre,fileName:job.file.name,fileType:job.file.type,fileSize:job.file.size});
         try {
-          const attachment = await prepareEvaluationUploadAttachment(job.file,job.kind);
-          const result = await uploadEvaluationAttachmentEntry({
-            id:savedEvaluation.id,
-            idEvaluacion:savedEvaluation.id,
-            currentUser,
-            attachment,
-            attachmentMetadata:prepareEvaluationAttachmentMetadata(job.file,job.kind)
-          },job.timeoutMs);
+          const isWav = job.kind === "evaluation_audio" && /\.wav$/i.test(job.file.name);
+          const result = isWav
+            ? await uploadEvaluationWav(job.file, savedEvaluation.id, job.timeoutMs)
+            : await uploadEvaluationAttachmentEntry({
+              id:savedEvaluation.id,
+              currentUser,
+              attachment:await prepareEvaluationUploadAttachment(job.file,job.kind),
+              attachmentMetadata:prepareEvaluationAttachmentMetadata(job.file,job.kind)
+            }, job.timeoutMs);
+          if (result?.estadoAdjuntos !== "completo") {
+            throw new Error(result?.errorAdjuntos || `No se pudo guardar ${job.file.name}.`);
+          }
           logSaveSpeed(job.kind === "evaluation_audio" ? "[SAVE_SPEED_AUDIO_UPLOAD_DONE]" : "[SAVE_SPEED_IMAGE_UPLOAD_DONE]",fileStartedAt,{idEvaluacion:savedEvaluation.id,fileName:job.file.name,phase:"drive_complete"});
           return result;
         } catch (error) {
@@ -11489,7 +11507,10 @@ function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,current
         } catch (markError) {
           console.error("[NETWORK_FETCH_ERROR]",{step:"mark_attachment_pending",idEvaluacion:savedEvaluation.id,...getNetworkErrorDetails(markError)});
         }
-        notify("e","La evaluacion fue registrada, pero hubo un problema de conexion al subir los adjuntos. Se marcaron como pendientes para reintento.");
+        const message = `La ficha se guardó, pero quedaron adjuntos pendientes. ${errorMessage}`;
+        setSaveNotice({type:"error",message});
+        notify("e",message);
+        return failed.map(entry => entry.job.file);
       } else {
         console.info("[NETWORK_SAVE_COMPLETE]",{step:"attachments",idEvaluacion:savedEvaluation.id,asesor:savedEvaluation.asesorNombre || payload.asesorNombre,uploaded:successful.length});
       }
@@ -11499,8 +11520,12 @@ function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,current
         message: attachmentError?.message || String(attachmentError),
         stack: attachmentError?.stack || ""
       });
-      notify("e", "La evaluacion fue registrada, pero hubo un problema de conexion al subir los adjuntos. Se marcaron como pendientes para reintento.");
+      const message = "La ficha se guardó, pero no se pudo confirmar la carga de los adjuntos.";
+      setSaveNotice({type:"error",message});
+      notify("e",message);
+      return fileJobs.map(job => job.file);
     }
+    return [];
   };
 
   const persist = async(closeAfterSave) => {
@@ -11646,34 +11671,22 @@ function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,current
         asesor: savedEvaluation.asesorNombre
       });
       console.info("[NETWORK_FIREBASE_SUCCESS]",{service:"Backend/Firebase",method:"/api/rpc",idEvaluacion:savedEvaluation.id,asesor:savedEvaluation.asesorNombre});
+      applySavedEvaluationToModal(savedEvaluation);
+      let failedFiles = [];
       if (hasPendingAttachments) {
-        console.info("[SAVE_STEP_3_ATTACHMENTS_START]", {
-          idEvaluacion: savedEvaluation.id,
-          asesor: savedEvaluation.asesorNombre || payload.asesorNombre,
-          hasAudio: pendingAudioFiles.length > 0,
-          hasImage: pendingEvidenceFiles.length > 0,
-          audio: pendingAudioFiles.map(file => ({name:file.name,type:file.type,size:file.size})),
-          image: pendingEvidenceFiles.map(file => ({name:file.name,type:file.type,size:file.size}))
-        });
-        setTimeout(() => {
-          uploadEvaluationAttachmentsInBackground(savedEvaluation, payload, pendingEvidenceFiles, pendingAudioFiles, closeAfterSave, saveStartedAt);
-        }, 0);
+        setSaveNotice({type:"pending",message:"Ficha guardada. Guardando adjuntos…"});
+        failedFiles = await saveEvaluationAttachments(savedEvaluation, payload, pendingEvidenceFiles, pendingAudioFiles, saveStartedAt);
       }
-      if (savedEvaluation) {
-        applySavedEvaluationToModal(savedEvaluation);
-        setSaveNotice({
-          type: "success",
-          message: hasPendingAttachments
-            ? `${closeAfterSave ? "La evaluacion quedo cerrada" : "La ficha se guardo"} en Firebase. Los adjuntos se estan subiendo en segundo plano.`
-            : closeAfterSave
-              ? "La evaluacion quedo cerrada y ya no puede modificarse."
-              : "La ficha se guardo correctamente y ya alimenta el dashboard."
-        });
-        notify("s", hasPendingAttachments ? "Ficha guardada. Adjuntos subiendo en segundo plano." : (closeAfterSave ? "Evaluacion cerrada." : "Ficha guardada."));
+      if (!failedFiles.length) {
+        const message = hasPendingAttachments
+          ? "La ficha y los adjuntos se guardaron correctamente."
+          : closeAfterSave ? "La evaluacion quedo cerrada y ya no puede modificarse." : "La ficha se guardo correctamente y ya alimenta el dashboard.";
+        setSaveNotice({type:"success",message});
+        notify("s",message);
       }
-      setEvidenceFiles([]);
-      setAudioFiles([]);
-      setIsDirty(false);
+      setEvidenceFiles(pendingEvidenceFiles.filter(file => failedFiles.includes(file)));
+      setAudioFiles(pendingAudioFiles.filter(file => failedFiles.includes(file)));
+      setIsDirty(failedFiles.length > 0);
       logSaveSpeed("[SAVE_SPEED_UI_RELEASED]", saveStartedAt, {idEvaluacion: savedEvaluation?.id || ""});
       logSaveSpeed("[SAVE_SPEED_TOTAL_TIME]", saveStartedAt, {idEvaluacion: savedEvaluation?.id || "", phase:"primary_save"});
       console.info("[NETWORK_SAVE_COMPLETE]",{step:"primary_firebase_save",service:"AppsScript/Firebase",idEvaluacion:savedEvaluation?.id || "",asesor:savedEvaluation?.asesorNombre || payload.asesorNombre,attachmentsPending:hasPendingAttachments});
@@ -11730,7 +11743,7 @@ function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,current
           currentEvaluation?.source === "speech_analytic" && currentEvaluation.saPendingCriteria?.length>0 && h("div",{style:{color:"#ffca50",fontSize:12}},"Nota PUE provisional. Revisar: ",currentEvaluation.saPendingCriteria.join(", ")),
           h("div",{style:{fontSize:12,color:"#8b92a5"}},"Formato ponderado: Cumple suma el peso completo, No cumple vale 0 y No aplica no entra al promedio.")
         ),
-        h("button",{style:{...BTN("out"),padding:"10px 14px"},onClick:onClose},"CERRAR")
+        h("button",{style:{...BTN("out"),padding:"10px 14px"},onClick:onClose,disabled:isSaving},"CERRAR")
       ),
       saveNotice && h("div",{style:{position:"sticky",top:0,zIndex:2,marginBottom:18,background:saveNotice.type==="success"?"rgba(25,195,125,0.16)":"rgba(230,0,168,0.16)",border:saveNotice.type==="success"?"1px solid rgba(25,195,125,0.34)":"1px solid rgba(230,0,168,0.34)",color:saveNotice.type==="success"?"#19C37D":THEME.accent,borderRadius:14,padding:"12px 14px",fontSize:12,fontWeight:700,backdropFilter:"blur(4px)"}},saveNotice.message),
       h("div",{style:{...CARD,marginBottom:18,padding:18,border:selectedFormTypeMeta ? `1px solid ${selectedFormTypeMeta.tone}` : `1px solid ${THEME.border}`}},
@@ -11896,7 +11909,7 @@ function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,current
         )
       ),
       h("div",{style:{display:"flex",justifyContent:"flex-end",gap:12}},
-        h("button",{style:{...BTN("s"),padding:"10px 14px"},onClick:onClose},"CANCELAR"),
+        h("button",{style:{...BTN("s"),padding:"10px 14px"},onClick:onClose,disabled:isSaving},"CANCELAR"),
         (!readOnly || canEditEvaluator) && h("button",{style:{...BTN("pink"),padding:"10px 14px",opacity:(!isDirty || isSaving) ? 0.55 : 1,cursor:(!isDirty || isSaving) ? "not-allowed" : "pointer"},onClick:()=>readOnly?persistEvaluatorOnly():persist(false),disabled:!isDirty || isSaving},isSaving?"GUARDANDO...":readOnly?"GUARDAR EVALUADOR":"GUARDAR FICHA"),
         !readOnly && h("button",{style:{...BTN("p"),padding:"10px 14px",opacity:(!canCloseEvaluation || isSaving) ? 0.55 : 1,cursor:(!canCloseEvaluation || isSaving) ? "not-allowed" : "pointer"},onClick:()=>persist(true),disabled:!canCloseEvaluation || isSaving},isSaving?"CERRANDO...":"CERRAR EVALUACION")
       ),

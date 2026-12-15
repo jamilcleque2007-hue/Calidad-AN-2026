@@ -66,6 +66,29 @@ app.post("/api/uploads/attachment", express.raw({ type: "application/octet-strea
   }
 });
 
+app.post("/api/evaluations/:id/audio", express.raw({ type: "application/octet-stream", limit: "50mb" }), async (req, res, next) => {
+  try {
+    const name = String(req.query.fileName || "").trim();
+    const audio = req.body;
+    if (!/\.wav$/i.test(name) || !Buffer.isBuffer(audio) || audio.length < 12 ||
+        !["RIFF", "RF64", "RIFX"].includes(audio.toString("ascii", 0, 4)) ||
+        audio.toString("ascii", 8, 12) !== "WAVE") {
+      return res.status(400).json({ ok: false, error: "Selecciona un archivo WAV válido." });
+    }
+    const result = await gasHandlers.uploadEvaluationAttachment({
+      id: req.params.id,
+      currentUser: req.authUser,
+      attachment: { name, mimeType: "audio/wav", kind: "evaluation_audio", size: audio.length }
+    }, audio);
+    if (result.estadoAdjuntos !== "completo") {
+      return res.status(502).json({ ok: false, error: result.errorAdjuntos || "No se pudo guardar el audio." });
+    }
+    res.json({ ok: true, result });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.use(express.json({ limit: "80mb" }));
 app.use(express.urlencoded({ extended: true, limit: "80mb" }));
 installSpeechRoutes(app);
