@@ -7642,6 +7642,8 @@ function App(){
       setBootstrapError("");
       return;
     }
+    let coreLoad;
+    const loadCoreOnce = reason => coreLoad ??= loadImprovementCoreData(reason);
     (async() => {
       try {
         setAppLoading(true);
@@ -7658,7 +7660,7 @@ function App(){
         });
         setUsers(Array.isArray(loadedUsers) && loadedUsers.length ? loadedUsers : (canUseEmergencyUser() ? getEmergencyUsers() : []));
         setAppLoading(false);
-        loadImprovementCoreData("precarga_independiente")
+        loadCoreOnce("precarga_independiente")
           .then(coreData => {
             setHistorico(coreData.historico);
             setFeedbackRecords(coreData.feedbackRecords);
@@ -7719,7 +7721,7 @@ function App(){
           });
 
           if (!evaluationData.length || !staffingData.length) {
-            const fallbackData = await loadImprovementCoreData(!evaluationData.length ? "bootstrap_sin_evaluaciones" : "bootstrap_sin_staffing");
+            const fallbackData = await loadCoreOnce(!evaluationData.length ? "bootstrap_sin_evaluaciones" : "bootstrap_sin_staffing");
             historicoData = historicoData.length ? historicoData : fallbackData.historico;
             staffingData = staffingData.length ? staffingData : fallbackData.staffing;
             feedbackData = feedbackData.length ? feedbackData : fallbackData.feedbackRecords;
@@ -7747,7 +7749,7 @@ function App(){
           }
           return;
         }
-        const fallbackData = await loadImprovementCoreData("bootstrap_nulo");
+        const fallbackData = await loadCoreOnce("bootstrap_nulo");
         setHistorico(fallbackData.historico);
         setFeedbackRecords(fallbackData.feedbackRecords);
         setEvaluationRecords(fallbackData.evaluationRecords);
@@ -7764,10 +7766,19 @@ function App(){
           console.info("[STAFFING]", "No se encontro dotacion real en fallback; demo deshabilitado.");
         }
       } catch (err) {
-        const message = err?.message || "No se pudo cargar todos los datos de la plataforma.";
-        setBootstrapError(message);
         console.error("[Bootstrap parcial]", err);
-        const fallbackData = await loadImprovementCoreData("bootstrap_error");
+        const fallbackData = await loadCoreOnce("bootstrap_error").catch(error => {
+          console.error("[Bootstrap respaldo]", error);
+          return null;
+        });
+        if (!fallbackData) {
+          setBootstrapError("No se pudieron cargar todos los datos de la plataforma.");
+          setEvaluationsLoading(false);
+          return;
+        }
+        setBootstrapError(fallbackData.evaluationRecords.length
+          ? ""
+          : "No se pudo confirmar la carga de evaluaciones. Se muestran los datos disponibles.");
         setHistorico(fallbackData.historico);
         setFeedbackRecords(fallbackData.feedbackRecords);
         setEvaluationRecords(fallbackData.evaluationRecords);
