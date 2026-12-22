@@ -3125,7 +3125,7 @@ function GlobalPlatformManagement({currentUser,users,staffing,setStaffing,notify
   );
 }
 
-function LoginScreen({onLogin,users,loadingUsers,bootstrapError}){
+function LoginScreen({onLogin,users,loadingUsers}){
   const [user, setUser] = useState("");
   const [pass, setPass] = useState("");
   const [showP, setShowP] = useState(false);
@@ -3269,7 +3269,6 @@ function LoginScreen({onLogin,users,loadingUsers,bootstrapError}){
         )
       ),
       err && h("div",{style:{background:"rgba(230,0,168,0.08)",border:"1px solid rgba(230,0,168,0.35)",borderRadius:12,padding:"12px 14px",marginBottom:20,fontSize:12,color:THEME.accent,display:"flex",alignItems:"center",gap:8}}, I("alert",16,THEME.accent), err),
-      bootstrapError && h("div",{style:{background:"rgba(255,180,0,0.08)",border:"1px solid rgba(255,180,0,0.35)",borderRadius:12,padding:"12px 14px",marginBottom:20,fontSize:12,color:"#ffc857",display:"flex",alignItems:"center",gap:8}}, I("alert",16,"#ffc857"), bootstrapError),
       h("button",{style:{...BTN("p"),width:"100%",justifyContent:"center",padding:"16px",fontSize:12},onClick:submit,disabled:loading || loadingUsers},
         loading ? I("ref",14,THEME.white) : I("lock",14,THEME.white),
         loadingUsers ? "CARGANDO USUARIOS..." : loading ? "VERIFICANDO..." : "INICIAR SESION"
@@ -7626,7 +7625,8 @@ function App(){
   const [raw,setRaw] = useState([]);
   const [appLoading,setAppLoading] = useState(true);
   const [bootstrapError,setBootstrapError] = useState("");
-  const [evaluationsLoading,setEvaluationsLoading] = useState(true);
+  const [evaluationsLoading,setEvaluationsLoading] = useState(false);
+  const evaluationTimeoutMessage = "La carga de evaluaciones demoró demasiado. Se muestran los datos disponibles.";
 
   useEffect(() => {
     localStorage.removeItem(USERS_CACHE_KEY);
@@ -7636,7 +7636,12 @@ function App(){
   }, []);
 
   useEffect(() => {
-    if (!currentUser) { setAppLoading(false); return; }
+    if (!currentUser) {
+      setAppLoading(false);
+      setEvaluationsLoading(false);
+      setBootstrapError("");
+      return;
+    }
     (async() => {
       try {
         setAppLoading(true);
@@ -7726,6 +7731,7 @@ function App(){
           setHistorico(historicoData);
           setFeedbackRecords(feedbackData);
           setEvaluationRecords(evaluationData);
+          setBootstrapError(prev => prev === evaluationTimeoutMessage ? "" : prev);
           setEvaluationsLoading(false);
           setNoTipificationRecords(noTipificationData);
           setOperationalIncidents(operationalIncidentData);
@@ -7745,6 +7751,7 @@ function App(){
         setHistorico(fallbackData.historico);
         setFeedbackRecords(fallbackData.feedbackRecords);
         setEvaluationRecords(fallbackData.evaluationRecords);
+        setBootstrapError(prev => prev === evaluationTimeoutMessage ? "" : prev);
         setEvaluationsLoading(false);
         setNoTipificationRecords(fallbackData.noTipificationRecords);
         setOperationalIncidents(await loadOperationalIncidents());
@@ -7836,14 +7843,14 @@ function App(){
   }, [currentUser]);
 
   useEffect(() => {
-    if (!evaluationsLoading) return;
+    if (!currentUser?.usuario || !evaluationsLoading) return;
     const timer = setTimeout(() => {
       setEvaluationsLoading(false);
-      setBootstrapError(prev => prev || "La carga de evaluaciones demoro demasiado. Se muestran los datos disponibles.");
+      setBootstrapError(prev => prev || evaluationTimeoutMessage);
       console.warn("[EVALUACIONES_TIMEOUT_UI_RELEASE]", "Se libero la vista por timeout visual.");
     }, 30000);
     return () => clearTimeout(timer);
-  }, [evaluationsLoading]);
+  }, [currentUser?.usuario, evaluationsLoading]);
 
   const notify = (type,msg) => {
     setToast({type,msg});
@@ -8574,7 +8581,7 @@ function App(){
   const previewEvaluation = selectedPreviewFeedback ? getLinkedEvaluation(scopedEvaluationRecords, isStatisticalFeedbackRecord(selectedPreviewFeedback) ? selectedPreviewFeedback.sourceFeedbackId : selectedPreviewFeedback.id) : null;
   const editingEvaluation = selectedEvaluationRecord || (selectedEvaluationFeedback ? getLinkedEvaluation(scopedEvaluationRecords, selectedEvaluationFeedback.id) : null);
 
-  if (!currentUser) return h(LoginScreen,{onLogin:handleLogin,users,loadingUsers:appLoading,bootstrapError});
+  if (!currentUser) return h(LoginScreen,{onLogin:handleLogin,users,loadingUsers:appLoading});
   if (adminManagementOpen && hasStaffingAccess(currentUser)) return h(Fragment,null,
     h(GlobalPlatformManagement,{
       currentUser,
@@ -8658,6 +8665,7 @@ function App(){
         h("div",{style:{position:"absolute",top:-150,left:-100,width:600,height:600,background:isCulqiActive ? "radial-gradient(circle, rgba(255,138,0,0.13) 0%, transparent 60%)" : "radial-gradient(circle, rgba(29,43,255,0.10) 0%, transparent 60%)",pointerEvents:"none",zIndex:0}}),
         h("div",{style:{position:"absolute",top:120,right:-80,width:420,height:420,background:isCulqiActive ? "radial-gradient(circle, rgba(110,27,115,0.24) 0%, transparent 62%)" : "radial-gradient(circle, rgba(91,31,214,0.11) 0%, transparent 62%)",pointerEvents:"none",zIndex:0}}),
         h("div",{style:{position:"relative",zIndex:1,maxWidth:1280,margin:"0 auto"}},
+          bootstrapError && h("div",{role:"status",style:{background:"rgba(255,180,0,0.08)",border:"1px solid rgba(255,180,0,0.35)",borderRadius:12,padding:"12px 14px",marginBottom:20,fontSize:12,color:"#ffc857",display:"flex",alignItems:"center",gap:8}}, I("alert",16,"#ffc857"), bootstrapError),
           !isCommercialDevelopmentActive && view==="advisor" && currentUser.rol==="asesor" && h(AdvisorPortal,{currentUser,users:scopedUsers,staffing:scopedStaffing,feedbackRecords:scopedFeedbackRecords,evaluationRecords:scopedEvaluationRecords,raw,historico,notify,onFeedbackUpdated:reloadFeedbackRecords,onOpenPreview:openPreviewModal,onOpenEvaluation:openEvaluationModal}),
           !isCommercialDevelopmentActive && view==="improvement" && canViewImprovementDashboard(currentUser) && h(ContinuousImprovementDashboard,{currentUser,feedbackRecords:scopedFeedbackRecords,evaluationRecords:scopedEvaluationRecords,evaluationsLoading:false,noTipificationRecords:scopedNoTipificationRecords,staffing:scopedStaffing,historico,users:scopedUsers,onOpenEvaluation:openEvaluationModal,onOpenNoTipification:openNoTipificationModal}),
           view==="communications" && h(CommunicationsCenter,{records:scopedCommunicationRecords,currentUser,onSave:guardarComunicado,onDelete:eliminarComunicado,onAddComment:comentarComunicado,onDeleteComment:eliminarComentarioComunicado,onMarkRead:marcarComunicadoLeido,onRefresh:reloadCommunications,notify,users:scopedUsers,focusedCommunicationId}),
