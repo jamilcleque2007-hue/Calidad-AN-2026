@@ -9,7 +9,7 @@ import { getDatabaseBackend, readSharedRecord, readSharedJson } from "./database
 import { listEvaluationFolderFiles, uploadEvaluationAttachmentsToDrive, validateDriveConnection } from "./drive.js";
 import { getRealtimeDatabaseFileBlob, uploadBufferToRealtimeDatabase } from "./fileBlobs.js";
 import { gasHandlers, invalidateFirebaseCache } from "./gasHandlers.js";
-import { importStaffing } from "./staffingImport.js";
+import { canImportStaffingForPlatform, importStaffing } from "./staffingImport.js";
 import { updateUserAccess } from "./userAccess.js";
 import { installSpeechRoutes } from "./speechAnalytics.js";
 import { validatePostgresConnection } from "./postgres.js";
@@ -102,7 +102,9 @@ app.patch("/api/users/:username/access",async(req,res,next)=>{
 });
 
 app.post("/api/staffing/import",async(req,res,next) => {
-  if (req.authUser.rol !== "admin") return res.status(403).json({ok:false,error:"Solo el Administrador puede importar y crear usuarios."});
+  if (!canImportStaffingForPlatform(req.authUser, req.body?.platformId)) {
+    return res.status(403).json({ok:false,error:"No tienes permiso para importar dotación en esta plataforma."});
+  }
   try {
     const result = await importStaffing(req.body);
     if (req.body.commit === true) invalidateFirebaseCache("staffing","users_v1");

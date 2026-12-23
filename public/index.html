@@ -3117,7 +3117,7 @@ function GlobalPlatformManagement({currentUser,users,staffing,setStaffing,notify
               staffingPlatforms.map(platform => h("option",{key:platform.id,value:platform.id},platform.client))
             )
           ),
-          isAdmin && h(StaffingExcelImport,{platformId:staffingPlatformId,onComplete:onImportComplete,notify}),
+          (isAdmin || (String(currentUser?.rol || "").trim().toLowerCase() === "analista" && currentUser?.staffingAccess === true)) && h(StaffingExcelImport,{platformId:staffingPlatformId,onComplete:onImportComplete,notify}),
           h(StaffingConfig,{staffing:scopedStaffing,setStaffing,onSaveStaffing:saveSelectedPlatformStaffing,clientId:staffingPlatformId,clientName:selectedStaffingPlatform.client,notify,evaluationRecords:[],feedbackRecords:[],currentUser,managementOnly:true})
         )
       )
@@ -13032,8 +13032,8 @@ function StaffingExcelImport({platformId,onComplete,notify}){
   const template = () => {
     if (!window.XLSX) { setError("No se pudo cargar el lector Excel. Recarga la pagina."); return; }
     const book = XLSX.utils.book_new();
-    const sheet = XLSX.utils.aoa_to_sheet([["Nombres","Apellidos","DNI","Perfil","Supervisor","Coordinador"]]);
-    sheet["!cols"] = [25,30,14,14,30,30].map(wch=>({wch}));
+    const sheet = XLSX.utils.aoa_to_sheet([["Nombres","Apellidos","DNI","Perfil","Supervisor","Coordinador","Campaña"]]);
+    sheet["!cols"] = [25,30,14,14,30,30,22].map(wch=>({wch}));
     XLSX.utils.book_append_sheet(book,sheet,"Dotacion");
     XLSX.writeFile(book,"Plantilla_Dotacion.xlsx");
   };
@@ -13071,19 +13071,19 @@ function StaffingExcelImport({platformId,onComplete,notify}){
     open && h("div",{style:{...CARD,marginTop:16}},
       h("div",{style:{display:"flex",gap:14,flexWrap:"wrap",alignItems:"center"}},
         h("button",{style:BTN("out"),onClick:template,disabled:busy},"DESCARGAR PLANTILLA"),
-        h("label",null,"Campana de destino",platformId === DEFAULT_PLATFORM_ID
-          ? h("select",{style:SEL,value:campaign,disabled:busy,onChange:event=>{setCampaign(event.target.value);setPreview(null);}},h("option",{value:""},"Selecciona campana"),h("option",{value:"RUC 10"},"RUC 10"),h("option",{value:"RUC 20"},"RUC 20"))
+        h("label",null,"Campaña de destino (opcional)",platformId === DEFAULT_PLATFORM_ID
+          ? h("select",{style:SEL,value:campaign,disabled:busy,onChange:event=>{setCampaign(event.target.value);setPreview(null);}},h("option",{value:""},"Selecciona campana"),h("option",{value:"RUC 10"},"RUC 10"),h("option",{value:"RUC 20"},"RUC 20"),h("option",{value:"GPON"},"GPON"))
           : h("input",{style:INP,value:campaign,disabled:busy,placeholder:"Nombre de campana",onChange:event=>{setCampaign(event.target.value);setPreview(null);}})),
         h("input",{type:"file",accept:".xlsx,.xls",disabled:busy,onChange:readFile,"aria-label":"Excel de dotacion"}),
-        h("button",{style:BTN("p"),disabled:busy || !rows.length || !campaign.trim(),onClick:()=>execute(false)},busy ? "PROCESANDO..." : "VALIDAR ARCHIVO")
+        h("button",{style:BTN("p"),disabled:busy || !rows.length,onClick:()=>execute(false)},busy ? "PROCESANDO..." : "VALIDAR ARCHIVO")
       ),
       fileName && h("p",null,`${fileName}: ${rows.length} filas`),
       error && h("p",{role:"alert",style:{color:THEME.accent}},error),
       preview && h(Fragment,null,
-        h("p",null,`${preview.added} altas en ${getPlatformDisplayName(platformId)} / ${campaign}. Los usuarios nuevos ingresan con su DNI y deben cambiarlo al primer inicio.`),
+        h("p",null,`${preview.added} altas en ${getPlatformDisplayName(platformId)}. Los usuarios nuevos ingresan con su DNI y deben cambiarlo al primer inicio.`),
         h("div",{style:{maxHeight:280,overflow:"auto"}},h("table",{style:{width:"100%",textAlign:"left"}},
-          h("thead",null,h("tr",null,["Asesor","DNI","Usuario","Resultado"].map(title=>h("th",{key:title},title)))),
-          h("tbody",null,preview.preview.slice(0,100).map((row,index)=>h("tr",{key:index},[row.asesor,row.dni,row.usuario,row.accion].map((value,col)=>h("td",{key:col,style:{padding:"8px 4px"}},value)))))
+          h("thead",null,h("tr",null,["Asesor","DNI","Usuario","Campaña","Resultado"].map(title=>h("th",{key:title},title)))),
+          h("tbody",null,preview.preview.slice(0,100).map((row,index)=>h("tr",{key:index},[row.asesor,row.dni,row.usuario,row.campaign,row.accion].map((value,col)=>h("td",{key:col,style:{padding:"8px 4px"}},value)))))
         )),
         h("button",{style:{...BTN("p"),marginTop:16},disabled:busy || !preview.added,onClick:()=>execute(true)},"CONFIRMAR IMPORTACION")
       )
