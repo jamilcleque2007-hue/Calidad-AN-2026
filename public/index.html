@@ -9050,9 +9050,10 @@ function EvaluationsCenter({currentUser,evaluationRecords,staffing,users,onOpenE
     .sort((a,b)=>String(a).localeCompare(String(b),"es",{sensitivity:"base"})), [visibleEvaluationRecords,qualityRoleUsers]);
   const campaignOptions = useMemo(() => [...new Map(visibleEvaluationRecords
     .map(getEvaluationExportCampaign)
+    .concat(normalizeClientId(platformId) === DEFAULT_PLATFORM_ID ? ["GPON"] : [])
     .filter(Boolean)
     .map(campaign => [normalizeComparableValue(campaign),campaign])).entries()]
-    .sort((a,b)=>a[1].localeCompare(b[1],"es")), [visibleEvaluationRecords]);
+    .sort((a,b)=>a[1].localeCompare(b[1],"es")), [visibleEvaluationRecords,platformId]);
   const rows = useMemo(() => visibleEvaluationRecords
     .filter(item => modeFilter === "all" || (modeFilter === "ojt" ? isOjtEvaluationRecord(item) : !isOjtEvaluationRecord(item)))
     .filter(item => monitorFilter === "all" || getImprovementQualityAnalystName(item) === monitorFilter)
@@ -11944,7 +11945,7 @@ function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,current
               )
             : h("input",{style:INP,value:form.auditorNombre || currentUser?.nombre || "",disabled:true})
         ),
-        h("div",null,h("div",{style:{fontSize:10,color:"#8b92a5",textTransform:"uppercase",letterSpacing:"0.1em",marginBottom:8,fontWeight:700}},"Tipo de gestion"),isOjtMode ? h("input",{style:INP,value:"OJT",disabled:true}) : h("select",{style:SEL,value:form.campaign,onChange:ev=>patchForm({campaign:ev.target.value}),disabled:readOnly},h("option",{value:""},"Selecciona"),h("option",{value:"RUC 10"},"RUC 10"),h("option",{value:"RUC 20"},"RUC 20"))),
+        h("div",null,h("div",{style:{fontSize:10,color:"#8b92a5",textTransform:"uppercase",letterSpacing:"0.1em",marginBottom:8,fontWeight:700}},"Tipo de gestion"),isOjtMode ? h("input",{style:INP,value:"OJT",disabled:true}) : h("select",{style:SEL,value:form.campaign,onChange:ev=>patchForm({campaign:ev.target.value}),disabled:readOnly},h("option",{value:""},"Selecciona"),h("option",{value:"RUC 10"},"RUC 10"),h("option",{value:"RUC 20"},"RUC 20"),normalizeClientId(clientId) === DEFAULT_PLATFORM_ID && h("option",{value:"GPON"},"GPON"))),
         h("div",null,h("div",{style:{fontSize:10,color:"#8b92a5",textTransform:"uppercase",letterSpacing:"0.1em",marginBottom:8,fontWeight:700}},"Fecha evaluacion"),h("input",{type:"datetime-local",style:INP,value:form.fechaEvaluacion,onChange:ev=>patchForm({fechaEvaluacion:ev.target.value}),disabled:readOnly}))
       ),
       h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:16,marginBottom:22}},
