@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Dashboard Entel Empresas B2B</title>
-<link rel="icon" type="image/png" href="/assets/automatizate-negocios-logo-transparent.png">
+<link rel="icon" type="image/png" href="/assets/automatizate-negocios-logo-navideno.png">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
 :root {
@@ -2328,7 +2328,7 @@ const BASE_CARD_VALUES = {...CARD};
 const BASE_INP_VALUES = {...INP};
 const BASE_SEL_VALUES = {...SEL};
 const CULQI_ASSET = "/assets/culqi-full-pos.webp";
-const BRAND_LOGO_ASSET = "/assets/automatizate-negocios-logo-transparent.png";
+const BRAND_LOGO_ASSET = "/assets/automatizate-negocios-logo-navideno.png";
 
 function BrandLogo({width=170,height=92,compact=false,style={}}={}){
   return h("div",{
@@ -3222,21 +3222,17 @@ function LoginScreen({onLogin,users,loadingUsers}){
 
   return h("div",{style:{minHeight:"100vh",display:"grid",placeItems:"center",padding:"clamp(24px,4vw,52px)",boxSizing:"border-box",background:"linear-gradient(180deg, rgba(18,19,29,0.94) 0%, rgba(22,12,40,0.98) 100%), #08080D",position:"relative"}},
       h("div",{style:{position:"absolute",inset:0,background:"radial-gradient(circle at 78% 12%, rgba(230,0,168,0.18), transparent 32%), radial-gradient(circle at 15% 82%, rgba(29,43,255,0.22), transparent 42%)",pointerEvents:"none"}}),
-      h("div",{style:{width:"100%",maxWidth:440,position:"relative",zIndex:1}},
-      h("div",{style:{display:"flex",flexDirection:"column",alignItems:"flex-start",marginBottom:34}},
-        BrandLogo({width:178,height:104,style:{marginBottom:20,marginLeft:-42}}),
-        h("div",{style:{fontSize:12,color:THEME.primary,letterSpacing:"0.22em",fontFamily:THEME.displayFont,fontWeight:800,textTransform:"uppercase",marginBottom:10}},"Plataforma de"),
-        h("div",{style:{fontSize:"clamp(30px,3vw,42px)",fontWeight:900,color:THEME.text,letterSpacing:"0.02em",fontFamily:THEME.displayFont,lineHeight:1.08}},"Calidad y Desarrollo comercial"),
-        h("div",{style:{fontSize:14,color:"#AFC3FF",marginTop:12,lineHeight:1.65}},"Ingresa con tu usuario. La plataforma activara solo los clientes y modulos autorizados.")
-      ),
+      h("div",{style:{width:"100%",maxWidth:620,boxSizing:"border-box",padding:"clamp(24px,4vw,44px)",position:"relative",zIndex:1,borderRadius:24,border:"1px solid rgba(139,110,240,0.42)",background:"rgba(8,8,20,0.40)"}},
+      BrandLogo({width:128,height:128,style:{margin:"-10px auto 12px"}}),
+      h("h1",{style:{margin:"0 0 30px",fontSize:"clamp(28px,4vw,46px)",fontWeight:900,color:THEME.text,letterSpacing:"0.02em",fontFamily:THEME.displayFont,lineHeight:1.08}},"Calidad y Desarrollo comercial"),
       h("div",{style:{marginBottom:16}},
-        h("div",{style:{fontSize:10,color:THEME.muted,textTransform:"uppercase",letterSpacing:"0.14em",marginBottom:8,fontWeight:700,fontFamily:THEME.displayFont}},"USUARIO"),
-        h("input",{style:INP,placeholder:"Ingresa tu usuario",value:user,onChange:ev => setUser(ev.target.value),onKeyDown:ev => ev.key === "Enter" && submit()})
+        h("label",{htmlFor:"login-username",style:{display:"block",fontSize:14,color:THEME.muted,textTransform:"uppercase",letterSpacing:"0.14em",marginBottom:8,fontWeight:700,fontFamily:THEME.displayFont}},"USUARIO"),
+        h("input",{id:"login-username",style:{...INP,minHeight:52,fontSize:16},placeholder:"Ingresa tu usuario",value:user,onChange:ev => setUser(ev.target.value),onKeyDown:ev => ev.key === "Enter" && submit()})
       ),
       h("div",{style:{marginBottom:24}},
-        h("div",{style:{fontSize:10,color:THEME.muted,textTransform:"uppercase",letterSpacing:"0.14em",marginBottom:8,fontWeight:700,fontFamily:THEME.displayFont}},"CONTRASENA"),
+        h("label",{htmlFor:"login-password",style:{display:"block",fontSize:14,color:THEME.muted,textTransform:"uppercase",letterSpacing:"0.14em",marginBottom:8,fontWeight:700,fontFamily:THEME.displayFont}},"CONTRASEÑA"),
         h("div",{style:{position:"relative"}},
-          h("input",{type:showP ? "text" : "password",style:{...INP,paddingRight:"44px"},placeholder:"Ingresa tu contrasena",value:pass,onChange:ev => setPass(ev.target.value),onKeyDown:ev => ev.key === "Enter" && submit()}),
+          h("input",{id:"login-password",type:showP ? "text" : "password",style:{...INP,minHeight:52,fontSize:16,paddingRight:"44px"},placeholder:"Ingresa tu contrasena",value:pass,onChange:ev => setPass(ev.target.value),onKeyDown:ev => ev.key === "Enter" && submit()}),
           h("button",{style:{position:"absolute",right:12,top:"50%",transform:"translateY(-50%)",background:"none",border:"none",cursor:"pointer",display:"flex",padding:4},onClick:() => setShowP(!showP)}, I("eye",16,THEME.muted))
         )
       ),
