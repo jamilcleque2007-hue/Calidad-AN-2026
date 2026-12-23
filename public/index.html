@@ -13080,10 +13080,10 @@ function StaffingExcelImport({platformId,onComplete,notify}){
       fileName && h("p",null,`${fileName}: ${rows.length} filas`),
       error && h("p",{role:"alert",style:{color:THEME.accent}},error),
       preview && h(Fragment,null,
-        h("p",null,`${preview.added} altas en ${getPlatformDisplayName(platformId)}. Los usuarios nuevos ingresan con su DNI y deben cambiarlo al primer inicio.`),
+        h("p",null,`${preview.added} altas en ${getPlatformDisplayName(platformId)}. Los asesores nuevos ingresan con el nombre de usuario mostrado y la contraseña genérica vigente. Deben cambiarla al iniciar sesión por primera vez.`),
         h("div",{style:{maxHeight:280,overflow:"auto"}},h("table",{style:{width:"100%",textAlign:"left"}},
-          h("thead",null,h("tr",null,["Asesor","DNI","Usuario","Campaña","Resultado"].map(title=>h("th",{key:title},title)))),
-          h("tbody",null,preview.preview.slice(0,100).map((row,index)=>h("tr",{key:index},[row.asesor,row.dni,row.usuario,row.campaign,row.accion].map((value,col)=>h("td",{key:col,style:{padding:"8px 4px"}},value)))))
+          h("thead",null,h("tr",null,["Asesor","DNI","Usuario","Correo","Campaña","Resultado"].map(title=>h("th",{key:title},title)))),
+          h("tbody",null,preview.preview.slice(0,100).map((row,index)=>h("tr",{key:index},[row.asesor,row.dni,row.usuario,row.correo,row.campaign,row.accion].map((value,col)=>h("td",{key:col,style:{padding:"8px 4px"}},value)))))
         )),
         h("button",{style:{...BTN("p"),marginTop:16},disabled:busy || !preview.added,onClick:()=>execute(true)},"CONFIRMAR IMPORTACION")
       )

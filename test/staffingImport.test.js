@@ -4,10 +4,14 @@ import { canImportStaffingForPlatform, prepareStaffingImport } from "../server/s
 const payload = {platformId:"entel_b2b",campaign:"RUC 10",rows:[{Nombres:"Jose Luis",Apellidos:"Perez Ruiz",DNI:"01234567",Perfil:"asesor"}]};
 test("import links advisor and user, preserving DNI and campaign",()=>{
   const result = prepareStaffingImport(payload,[],[]);
-  assert.equal(result.users[0].usuario,"Jose.Perez");
+  assert.equal(result.users[0].usuario,"jose.perez");
+  assert.equal(result.users[0].correo,"jose.perez@automatizate.pe");
+  assert.equal(result.users[0].rol,"asesor");
   assert.equal(result.users[0].mustChangePassword,true);
   assert.equal(result.staffing[0].dni,"01234567");
   assert.equal(result.staffing[0].usuarioAsignado,result.users[0].usuario);
+  assert.equal(result.preview[0].usuario,"jose.perez");
+  assert.equal(result.preview[0].correo,"jose.perez@automatizate.pe");
   assert.equal(result.staffing[0].campaign,"RUC 10");
 });
 test("reimport does not duplicate rows or reset existing passwords",()=>{
@@ -19,8 +23,8 @@ test("reimport does not duplicate rows or reset existing passwords",()=>{
   assert.equal(second.users[0].passwordHash,"unchanged");
 });
 test("same name on different people gets a distinct login",()=>{
-  const result = prepareStaffingImport(payload,[],[{usuario:"Jose.Perez",nombre:"Otra persona",dni:"99999999",rol:"asesor"}]);
-  assert.equal(result.users[1].usuario,"Jose.Perez2");
+  const result = prepareStaffingImport(payload,[],[{usuario:"cuenta.existente",correo:"jose.perez@automatizate.pe",nombre:"Otra persona",dni:"99999999",rol:"asesor"}]);
+  assert.equal(result.users[1].usuario,"jose.perez2");
 });
 test("invalid rows, roles and campaigns are rejected before writing",()=>{
   for (const change of [{DNI:"bad"},{Perfil:"admin"},{Nombres:""}]) assert.throws(()=>prepareStaffingImport({...payload,rows:[{...payload.rows[0],...change}]},[],[]));
@@ -56,4 +60,17 @@ test("analyst import requires staffing permission and access to the destination 
   assert.equal(canImportStaffingForPlatform({...analyst,staffingAccess:false},"entel_b2b"),false);
   assert.equal(canImportStaffingForPlatform({...analyst,rol:"supervisor"},"entel_b2b"),false);
   assert.equal(canImportStaffingForPlatform({rol:"admin"},"culqi_bcp"),true);
+});
+
+test("Culqi uses its destination platform and defaults the campaign when Excel leaves it empty", () => {
+  const result = prepareStaffingImport({...payload,platformId:"culqi_bcp",campaign:""},[],[]);
+  assert.equal(result.users[0].campaign,"Culqi");
+  assert.equal(result.staffing[0].campaign,"Culqi");
+  assert.deepEqual(result.users[0].platformAccess,["culqi_bcp"]);
+});
+
+test("Excel cannot provision manual roles", () => {
+  for (const Perfil of ["Analista","Formador","Supervisor","Administrador"]) {
+    assert.throws(() => prepareStaffingImport({...payload,rows:[{...payload.rows[0],Perfil}]},[],[]),/perfil/);
+  }
 });

@@ -1,9 +1,14 @@
 import { getDatabaseBackend } from "./database.js";
 import { ensurePostgresSchema, getPostgresPool } from "./postgres.js";
-import { hashPassword, publicData } from "./auth.js";
+import { protectUserWrites, publicData } from "./auth.js";
+
+// Keep this aligned with the initial password in the manual user form.
+const DEFAULT_USER_PASSWORD = "123456";
+const ADVISOR_EMAIL_DOMAIN = "automatizate.pe";
 
 const platforms = {entel_b2b:"Entel Empresas B2B",culqi_bcp:"Culqi del BCP",desarrollo_comercial:"Desarrollo Comercial"};
 const key = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();
+const usernameKey = value => key(value).replace(/[\s._-]+/g, "");
 const entelCampaigns = new Map([["RUC10","RUC 10"],["RUC20","RUC 20"],["GPON","GPON"]]);
 const text = value => String(value ?? "").trim();
 
@@ -33,7 +38,7 @@ export function prepareStaffingImport(payload, staffing, users) {
     const surnames = row.apellidos || row.apellido;
     const dni = /^\d{1,8}$/.test(row.dni || "") ? row.dni.padStart(8,"0") : row.dni;
     const fail = message => { throw new Error(`Fila ${index+2}: ${message}`); };
-    const campaignValue = row.campana || row.campaign || text(defaultCampaign);
+    const campaignValue = row.campana || row.campaign || text(defaultCampaign) || (platformId === "culqi_bcp" ? "Culqi" : "");
     const campaign = platformId === "entel_b2b" ? campaignValue.toUpperCase().replace(/\s+/g, "") : campaignValue;
     const resolvedCampaign = platformId === "entel_b2b"
       ? entelCampaigns.get(campaign)
@@ -51,27 +56,32 @@ export function prepareStaffingImport(payload, staffing, users) {
     let account = nextUsers.find(item => text(item.dni) === dni || (existing?.usuarioAsignado && key(item.usuario) === key(existing.usuarioAsignado)) || (item.rol === "asesor" && key(item.assessorName || item.nombre) === key(asesor)));
     if (account && (account.rol !== "asesor" || (account.dni && text(account.dni) !== dni))) fail("El asesor coincide con una cuenta de identidad o perfil diferente.");
     if (existing) {
-      preview.push({asesor,dni,usuario:existing.usuarioAsignado || account?.usuario || "",campaign:existing.tipoGestionRuc || existing.campaign || "",accion:"Ya existe; sin cambios"});
+      preview.push({asesor,dni,usuario:existing.usuarioAsignado || account?.usuario || "",correo:account?.correo || "",campaign:existing.tipoGestionRuc || existing.campaign || "",accion:"Ya existe; sin cambios"});
       continue;
     }
     const tag = {clientId:platformId,platformId,clientName:platforms[platformId],platformName:platforms[platformId]};
     const createdAt = new Date().toISOString();
     const isNewUser = !account;
     if (!account) {
-      const part = value => { const result = key(value).split(/\s+/)[0].replace(/[^a-z0-9]/g,""); return result.charAt(0).toUpperCase()+result.slice(1); };
-      const base = `${part(names)}.${part(surnames)}`;
-      if (!/^[A-Za-z]+\.[A-Za-z]+$/.test(base)) fail("No se puede generar un usuario con ese nombre.");
-      let usuario = base;
+      const firstWord = value => key(value).split(/\s+/)[0].replace(/[^a-z0-9]/g, "");
+      const localPart = `${firstWord(names)}.${firstWord(surnames)}`;
+      if (!/^[a-z]+\.[a-z]+$/.test(localPart)) fail("No se puede generar un usuario con ese nombre.");
+      const isTaken = username => nextUsers.some(item =>
+        usernameKey(item.usuario) === usernameKey(username) ||
+        [item.correo, item.usuario].some(value => key(value) === `${username}@${ADVISOR_EMAIL_DOMAIN}`)
+      );
+      let usuario = localPart;
       let suffix = 2;
-      while (nextUsers.some(item => key(item.usuario) === key(usuario))) usuario = base+suffix++;
-      account = {id:usuario,usuario,nombre:asesor,assessorName:asesor,dni,rol:"asesor",estado:"activo",platformAccess:[platformId],campaign:resolvedCampaign,area:platforms[platformId],mustChangePassword:true,createdAt,...tag};
+      while (isTaken(usuario)) usuario = `${localPart}${suffix++}`;
+      const correo = `${usuario}@${ADVISOR_EMAIL_DOMAIN}`;
+      account = {id:usuario,usuario,correo,nombre:asesor,assessorName:asesor,dni,rol:"asesor",estado:"activo",platformAccess:[platformId],campaign:resolvedCampaign,area:platforms[platformId],mustChangePassword:true,passwordChangedAt:"",createdAt,...tag};
       nextUsers.push(account);
     } else {
       const access = Array.isArray(account.platformAccess) ? account.platformAccess : [account.clientId || account.platformId || "entel_b2b"];
       account.platformAccess = [...new Set([...access,platformId])];
     }
     nextStaffing.push({asesor,dni,supervisor:row.supervisor || "",coordinador:row.coordinador || "",estado:account.estado || "activo",tipoGestionRuc:resolvedCampaign,campaign:resolvedCampaign,antiguedad:0,usuarioAsignado:account.usuario,createdAt,...tag});
-    preview.push({asesor,dni,usuario:account.usuario,campaign:resolvedCampaign,accion:isNewUser ? "Crear asesor y usuario" : "Crear asesor; conservar usuario"});
+    preview.push({asesor,dni,usuario:account.usuario,correo:account.correo || "",campaign:resolvedCampaign,accion:isNewUser ? "Crear asesor y usuario" : "Crear asesor; conservar usuario"});
   }
   return {staffing:nextStaffing,users:nextUsers,preview,added:nextStaffing.length-staffing.length};
 }
@@ -87,10 +97,13 @@ export async function importStaffing(payload) {
     const data = Object.fromEntries(result.rows.map(row => [row.key,JSON.parse(row.value)]));
     const next = prepareStaffingImport(payload,data.staffing,data.users_v1);
     if (payload.commit === true) {
-      for (const user of next.users) if (!data.users_v1.some(old => key(old.usuario) === key(user.usuario))) user.passwordHash = hashPassword(user.dni);
-      for (const [name,value] of [["staffing",next.staffing],["users_v1",next.users]]) await client.query("UPDATE shared_records SET value=$2,updated_at=NOW() WHERE key=$1",[name,JSON.stringify(value)]);
+      // The import keeps the original users at the front and appends new accounts.
+      const existingCount = data.users_v1.length;
+      const newUsers = next.users.slice(existingCount).map(user => ({...user,password:DEFAULT_USER_PASSWORD}));
+      const users = [...next.users.slice(0, existingCount), ...protectUserWrites(newUsers, [])];
+      for (const [name,value] of [["staffing",next.staffing],["users_v1",users]]) await client.query("UPDATE shared_records SET value=$2,updated_at=NOW() WHERE key=$1",[name,JSON.stringify(value)]);
       await client.query("COMMIT");
-      return {added:next.added,preview:next.preview,staffing:next.staffing,users:publicData(next.users)};
+      return {added:next.added,preview:next.preview,staffing:next.staffing,users:publicData(users)};
     }
     await client.query("ROLLBACK");
     return {added:next.added,preview:next.preview};
