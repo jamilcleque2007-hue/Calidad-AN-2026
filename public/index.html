@@ -13103,18 +13103,20 @@ function StaffingConfig({staffing,setStaffing,onSaveStaffing,clientId,clientName
   const canChangeStatus = role === "admin" || delegatedStaffingAccess;
   const isCulqiStaffing = isCulqiPlatform(clientId);
   const defaultManagementType = isCulqiStaffing ? "" : "RUC 10";
+  const normalizeStaffingManagementType = value =>
+    normalizeComparableValue(value) === "gpon" ? "GPON" : normalizeEntelRucType(value);
   const visibleStaffing = useMemo(() => (staffing || [])
     .filter(item => !isDemoStaffingRecord(item))
     .filter(item => normalizeName(item?.asesor))
     .filter(item => {
       if (isCulqiStaffing) return true;
       const rawManagement = String(item?.tipoGestionRuc || item?.campaign || "").trim();
-      return !rawManagement || isEntelRucType(rawManagement);
+      return !rawManagement || Boolean(normalizeStaffingManagementType(rawManagement));
     })
     .map(item => {
       if (isCulqiStaffing) return item;
-      const normalizedRuc = normalizeEntelRucType(item?.tipoGestionRuc || item?.campaign) || defaultManagementType;
-      return {...item,tipoGestionRuc:normalizedRuc,campaign:normalizedRuc};
+      const managementType = normalizeStaffingManagementType(item?.tipoGestionRuc || item?.campaign) || defaultManagementType;
+      return {...item,tipoGestionRuc:managementType,campaign:managementType};
     }), [staffing,isCulqiStaffing,defaultManagementType]);
   const activityStaffing = useMemo(() => isCulqiStaffing ? [] : buildEntelStaffingRowsFromActivity(evaluationRecords, feedbackRecords, clientId, clientName), [isCulqiStaffing,evaluationRecords,feedbackRecords,clientId,clientName]);
   const displayedStaffing = useMemo(() => {
@@ -13192,7 +13194,7 @@ function StaffingConfig({staffing,setStaffing,onSaveStaffing,clientId,clientName
       .some(value => normalizeComparableValue(value).includes(needle)));
   }, [displayedStaffing,search]);
   useEffect(() => {
-    if (isCulqiStaffing && ["RUC 10","RUC 20"].includes(String(form.tipoGestionRuc || "").trim())) {
+    if (isCulqiStaffing && normalizeStaffingManagementType(form.tipoGestionRuc)) {
       setForm(prev => ({...prev,tipoGestionRuc:""}));
     }
   }, [isCulqiStaffing]);
@@ -13235,7 +13237,7 @@ function StaffingConfig({staffing,setStaffing,onSaveStaffing,clientId,clientName
     if (!canEditRegistry) { notify("e","No tienes permisos para agregar personas en Dotacion."); return; }
     if (!form.asesor.trim() || !form.supervisor.trim()) { notify("e","Completa asesor y supervisor."); return; }
     if (String(form.dni || "").trim() && !/^\d{8}$/.test(String(form.dni).trim())) { notify("e","El DNI debe tener 8 digitos."); return; }
-    const newItem = tagRecordForPlatform({...form,asesor:form.asesor.trim().toUpperCase(),antiguedad:+form.antiguedad || 0,estado:normalizeProfileStatus(form.estado || "activo"),createdAt:new Date().toISOString()}, clientId || DEFAULT_PLATFORM_ID, clientName);
+    const newItem = tagRecordForPlatform({...form,...(!isCulqiStaffing && {campaign:form.tipoGestionRuc}),asesor:form.asesor.trim().toUpperCase(),antiguedad:+form.antiguedad || 0,estado:normalizeProfileStatus(form.estado || "activo"),createdAt:new Date().toISOString()}, clientId || DEFAULT_PLATFORM_ID, clientName);
     const updated = [...displayedStaffing, newItem];
     const saved = await savePlatformStaffing(updated);
     if (saved === false) { notify("e","No se pudo guardar staffing."); return; }
@@ -13265,12 +13267,14 @@ function StaffingConfig({staffing,setStaffing,onSaveStaffing,clientId,clientName
     if (String(editForm.dni || "").trim() && !/^\d{8}$/.test(String(editForm.dni).trim())) { notify("e","El DNI debe tener 8 digitos."); return; }
     const nextAdvisorName = String(editForm.asesor || "").trim().toUpperCase();
     if (displayedStaffing.some(item => item.asesor !== asesor && normalizeName(item.asesor) === normalizeName(nextAdvisorName))) { notify("e","Ya existe un colaborador con ese nombre."); return; }
+    const managementType = String(editForm.tipoGestionRuc || defaultManagementType).trim();
     const updated = displayedStaffing.map(item => item.asesor === asesor ? {
       ...item,
       asesor: nextAdvisorName,
       supervisor: String(editForm.supervisor || "").trim(),
       coordinador: String(editForm.coordinador || "").trim(),
-      tipoGestionRuc: String(editForm.tipoGestionRuc || defaultManagementType).trim(),
+      tipoGestionRuc: managementType,
+      ...(!isCulqiStaffing && {campaign:managementType}),
       dni: String(editForm.dni || "").trim(),
       estado: normalizeProfileStatus(editForm.estado || "activo")
     } : item);
@@ -13311,7 +13315,7 @@ function StaffingConfig({staffing,setStaffing,onSaveStaffing,clientId,clientName
         h("div",null,h("div",{style:{fontSize:10,color:"#8b92a5",marginBottom:8,fontWeight:700,textTransform:"uppercase"}},"Fecha ingreso"),h("input",{type:"date",style:INP,value:form.fechaIngreso,onChange:ev => setForm({...form,fechaIngreso:ev.target.value})})),
         h("div",null,h("div",{style:{fontSize:10,color:"#8b92a5",marginBottom:8,fontWeight:700,textTransform:"uppercase"}},isCulqiStaffing ? "Campana" : "Tipo de gestion"),isCulqiStaffing
           ? h("input",{style:INP,placeholder:"Ej: JULIO S4",value:form.tipoGestionRuc,onChange:ev=>setForm({...form,tipoGestionRuc:ev.target.value})})
-          : h("select",{style:SEL,value:form.tipoGestionRuc,onChange:ev=>setForm({...form,tipoGestionRuc:ev.target.value})},h("option",{value:"RUC 10"},"RUC 10"),h("option",{value:"RUC 20"},"RUC 20"))),
+          : h("select",{style:SEL,value:form.tipoGestionRuc,onChange:ev=>setForm({...form,tipoGestionRuc:ev.target.value})},h("option",{value:"RUC 10"},"RUC 10"),h("option",{value:"RUC 20"},"RUC 20"),h("option",{value:"GPON"},"GPON"))),
         h("div",null,h("div",{style:{fontSize:10,color:"#8b92a5",marginBottom:8,fontWeight:700,textTransform:"uppercase"}},"DNI"),h("input",{style:INP,placeholder:"12345678",value:form.dni,onChange:ev => setForm({...form,dni:ev.target.value.replace(/[^\d]/g,"").slice(0,8)})})),
         h("div",null,h("div",{style:{fontSize:10,color:"#8b92a5",marginBottom:8,fontWeight:700,textTransform:"uppercase"}},"Estado"),h("select",{style:SEL,value:form.estado,onChange:ev=>setForm({...form,estado:ev.target.value})},h("option",{value:"activo"},"Activo"),h("option",{value:"cesado"},"Cesado")))
       ),
@@ -13344,7 +13348,7 @@ function StaffingConfig({staffing,setStaffing,onSaveStaffing,clientId,clientName
                 h("td",{style:{padding:"14px 16px",fontSize:12,color:"#8b92a5"}}, s.antiguedad || 0, " meses"),
                 h("td",{style:{padding:"14px 16px",fontSize:12,color:"#8b92a5"}}, isEditing ? (isCulqiStaffing
                   ? h("input",{style:{...INP,padding:"10px 12px"},placeholder:"Ej: JULIO S4",value:editForm.tipoGestionRuc,onChange:ev=>setEditForm(prev=>({...prev,tipoGestionRuc:ev.target.value}))})
-                  : h("select",{style:{...SEL,padding:"10px 12px"},value:editForm.tipoGestionRuc,onChange:ev=>setEditForm(prev=>({...prev,tipoGestionRuc:ev.target.value}))},h("option",{value:"RUC 10"},"RUC 10"),h("option",{value:"RUC 20"},"RUC 20"))) : (s.tipoGestionRuc || s.campaign || "-")),
+                  : h("select",{style:{...SEL,padding:"10px 12px"},value:editForm.tipoGestionRuc,onChange:ev=>setEditForm(prev=>({...prev,tipoGestionRuc:ev.target.value}))},h("option",{value:"RUC 10"},"RUC 10"),h("option",{value:"RUC 20"},"RUC 20"),h("option",{value:"GPON"},"GPON"))) : (s.tipoGestionRuc || s.campaign || "-")),
                 h("td",{style:{padding:"14px 16px",fontSize:12,color:"#8b92a5"}}, isEditing && canChangeStatus
                   ? h("select",{style:{...SEL,padding:"10px 12px"},value:editForm.estado,onChange:ev=>setEditForm(prev=>({...prev,estado:ev.target.value}))},h("option",{value:"activo"},"Activo"),h("option",{value:"cesado"},"Cesado"))
                   : h("span",{style:{display:"inline-flex",padding:"6px 10px",borderRadius:999,fontSize:10,fontWeight:800,textTransform:"uppercase",letterSpacing:"0.08em",color:activeProfile ? "#20d489" : THEME.accent,border:`1px solid ${activeProfile ? "rgba(32,212,137,0.35)" : "rgba(230,0,168,0.35)"}`,background:activeProfile ? "rgba(32,212,137,0.10)" : "rgba(230,0,168,0.10)"}},statusLabel)),
