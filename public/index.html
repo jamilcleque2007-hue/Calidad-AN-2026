@@ -9031,8 +9031,10 @@ function buildEvaluationExportWorkbook(xlsx,details){
           : result === "no cumple" ? 0 : "No aplica";
         items.push({
           "ID evaluación":id,
+          "Asesor":record.asesorNombre,
+          "Fecha":formatFeedbackDate(record.fechaEvaluacion),
+          "Campaña":getEvaluationExportCampaign(record),
           "Tipo":type,
-          "Categoría":item.categoria || item.section || item.grupo,
           "Ítem":item.categoria || item.nombreSeccion || item.subItem,
           "Subítem":item.nombreSeccion || item.subItem || item.item || item.atributo,
           "Criterio":item.criterio || item.descripcion,
@@ -9051,8 +9053,11 @@ function buildEvaluationExportWorkbook(xlsx,details){
     }
   }
   const workbook = xlsx.utils.book_new();
+  const detailSheet = xlsx.utils.json_to_sheet(items);
+  detailSheet["!cols"] = [20,32,26,16,19,30,42,48,16,20,23,12,25,42,35,42,35,30].map(wch => ({wch}));
+  if (detailSheet["!ref"]) detailSheet["!autofilter"] = {ref:detailSheet["!ref"]};
+  xlsx.utils.book_append_sheet(workbook,detailSheet,"Ítems evaluados");
   xlsx.utils.book_append_sheet(workbook,xlsx.utils.json_to_sheet(evaluations),"Evaluaciones");
-  xlsx.utils.book_append_sheet(workbook,xlsx.utils.json_to_sheet(items),"Ítems evaluados");
   return workbook;
 }
 
