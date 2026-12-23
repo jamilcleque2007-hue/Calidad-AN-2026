@@ -5282,7 +5282,6 @@ function CommunicationsCenter({records,currentUser,onSave,onDelete,onAddComment,
   );
 }
 function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,currentUser,onSave,onUpdate,notify,platform}){
-  const draftEvaluationId = useRef("");
   const [form,setForm] = useState(null);
   const [evidenceFiles,setEvidenceFiles] = useState([]);
   const [audioFiles,setAudioFiles] = useState([]);
@@ -5327,10 +5326,7 @@ function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,current
   };
 
   useEffect(() => {
-    if (!isOpen) {
-      draftEvaluationId.current = "";
-      return;
-    }
+    if (!isOpen) return;
     const sourceEvaluation = evaluationRecord || null;
     const ojtMode = isOjtEvaluationRecord(sourceEvaluation) || isOjtEvaluationRecord(feedbackRecord);
     setCurrentEvaluation(sourceEvaluation);
@@ -11383,6 +11379,7 @@ function NoTipificationModal({isOpen,onClose,entryContext,currentUser,onSave,not
 }
 
 function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,currentUser,users,onSave,onUpdate,notify,platform}){
+  const draftEvaluationId = useRef("");
   const [form,setForm] = useState(null);
   const [evidenceFiles,setEvidenceFiles] = useState([]);
   const [audioFiles,setAudioFiles] = useState([]);
@@ -11398,7 +11395,10 @@ function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,current
   const clientName = getPlatformDisplayName(clientId);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      draftEvaluationId.current = "";
+      return;
+    }
     const sourceEvaluation = evaluationRecord || null;
     const ojtMode = isOjtEvaluationRecord(sourceEvaluation) || isOjtEvaluationRecord(feedbackRecord);
     const storedFormType = sourceEvaluation?.evaluationFormType || sourceEvaluation?.tipoFicha || sourceEvaluation?.formType || "";
