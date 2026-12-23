@@ -3628,39 +3628,66 @@ export const gasHandlers = {
     return record ? await enrichEvaluationWithDirectDriveFolder((await reconcileSpeechRecords([record]))[0]) : null;
   },
 
+  async confirmEvaluationWrite(payload = {}) {
+    const currentUser = ensureCurrentUser(payload.currentUser);
+    requireRoles(currentUser, ["admin", "analista", "formador", "supervisor", "coordinador"], "No tienes permisos para confirmar evaluaciones.");
+    const id = normalizeId(payload.idEvaluacion);
+    if (!id || !payload.idempotencyKey) return null;
+    const [detail, index] = await Promise.all([
+      readSharedJson(getEvaluationRecordKey(id), null),
+      readCachedSharedJson(EVALUATIONS_KEY, [])
+    ]);
+    if (!detail || detail.idempotencyKey !== payload.idempotencyKey ||
+        normalizeText(detail.updatedBy) !== normalizeText(currentUser.usuario)) return null;
+    const indexed = index.some(item => normalizeId(item?.id || item?.idEvaluacion) === id && item.updatedAt === detail.updatedAt);
+    return indexed ? normalizeEvaluationRecordForRuntime(detail) : null;
+  },
+
   async saveEvaluationRecord(payload = {}) {
     const evaluationId = normalizeId(payload.idEvaluacion || payload.id) || String(generateNumericId());
     const currentUser = ensureCurrentUser(payload.currentUser);
     requireRoles(currentUser, ["admin", "analista", "formador", "supervisor", "coordinador"], "No tienes permisos para guardar evaluaciones.");
-    const auditor = await resolveEvaluationAuditor(payload, currentUser);
-    const attachments = Array.isArray(payload.attachments) ? payload.attachments : [];
-    const evaluation = {
-      ...sanitizeRuntimePayload(payload),
-      id: evaluationId,
-      idEvaluacion: evaluationId,
-      fechaEvaluacion: normalizeDateOrNow(payload.fechaEvaluacion),
-      asesorNombre: String(payload.asesorNombre || "").trim().toUpperCase(),
-      auditorId: auditor.auditorId,
-      auditorNombre: auditor.auditorNombre,
-      estadoEvaluacion: String(payload.estadoEvaluacion || "open").trim(),
-      files: Array.isArray(payload.files) ? payload.files : [],
-      createdAt: payload.createdAt || nowIso(),
-      updatedAt: nowIso()
-    };
+    return withEvaluationWriteLock(evaluationId, async () => {
+      const existing = payload.idempotencyKey ? await readSharedJson(getEvaluationRecordKey(evaluationId), null) : null;
+      if (existing && normalizeText(existing.updatedBy) !== normalizeText(currentUser.usuario)) {
+        throw Object.assign(new Error("El ID de la evaluación ya está en uso."), {status:409});
+      }
+      const auditor = await resolveEvaluationAuditor(payload, currentUser);
+      const attachments = Array.isArray(payload.attachments) ? payload.attachments : [];
+      const evaluation = {
+        ...existing,
+        ...sanitizeRuntimePayload(payload),
+        id: evaluationId,
+        idEvaluacion: evaluationId,
+        fechaEvaluacion: normalizeDateOrNow(payload.fechaEvaluacion),
+        asesorNombre: String(payload.asesorNombre || "").trim().toUpperCase(),
+        auditorId: auditor.auditorId,
+        auditorNombre: auditor.auditorNombre,
+        estadoEvaluacion: String(payload.estadoEvaluacion || "open").trim(),
+        files: existing?.files || (Array.isArray(payload.files) ? payload.files : []),
+        estadoAdjuntos: existing?.estadoAdjuntos || "sin_adjuntos",
+        updatedBy: String(currentUser.usuario || "").trim(),
+        createdAt: existing?.createdAt || payload.createdAt || nowIso(),
+        updatedAt: nowIso()
+      };
 
-    const savedBeforeAttachments = await persistEvaluation(evaluation);
-    const storageResult = await uploadAttachmentsWithFirebaseFallback(savedBeforeAttachments, attachments);
-    const savedFiles = [...(savedBeforeAttachments.files || []), ...(storageResult.savedFiles || [])];
-    const withAttachmentState = {
-      ...buildFileFieldsFromSavedFiles(savedBeforeAttachments, savedFiles, storageResult),
-      estadoAdjuntos: attachments.length ? (storageResult.ok ? "completo" : "pendiente") : "sin_adjuntos",
-      updatedAt: nowIso()
-    };
-    const savedEvaluation = await persistEvaluation(withAttachmentState);
-    const automaticFeedback = await ensureAutomaticFeedbackForEvaluation(savedEvaluation, currentUser);
-    return automaticFeedback
-      ? await persistEvaluation({...savedEvaluation, feedbackId: automaticFeedback.id})
-      : savedEvaluation;
+      const savedBeforeAttachments = await persistEvaluation(evaluation);
+      let savedEvaluation = savedBeforeAttachments;
+      if (attachments.length) {
+        const storageResult = await uploadAttachmentsWithFirebaseFallback(savedBeforeAttachments, attachments);
+        const savedFiles = [...(savedBeforeAttachments.files || []), ...(storageResult.savedFiles || [])];
+        const withAttachmentState = {
+          ...buildFileFieldsFromSavedFiles(savedBeforeAttachments, savedFiles, storageResult),
+          estadoAdjuntos: attachments.length ? (storageResult.ok ? "completo" : "pendiente") : "sin_adjuntos",
+          updatedAt: nowIso()
+        };
+        savedEvaluation = await persistEvaluation(withAttachmentState);
+      }
+      const automaticFeedback = await ensureAutomaticFeedbackForEvaluation(savedEvaluation, currentUser);
+      return automaticFeedback && automaticFeedback.id !== savedEvaluation.feedbackId
+        ? await persistEvaluation({...savedEvaluation, feedbackId: automaticFeedback.id})
+        : savedEvaluation;
+    });
   },
 
   async updateEvaluationRecord(payload = {}) {
@@ -3668,38 +3695,40 @@ export const gasHandlers = {
     if (!id) throw new Error("No se puede actualizar una evaluacion sin id.");
     const currentUser = ensureCurrentUser(payload.currentUser);
     requireRoles(currentUser, ["admin", "analista", "formador", "supervisor", "coordinador"], "No tienes permisos para actualizar evaluaciones.");
-    const current = await gasHandlers.getEvaluationRecordDetail(id);
-    if (!current) throw new Error(`No se encontro la evaluacion ${id}.`);
-    if (["supervisor", "coordinador"].includes(getRole(currentUser))) {
-      const currentOwner = normalizeText(current.auditorId || current.auditorUsuario);
-      if (!currentOwner || currentOwner !== normalizeText(currentUser.usuario)) {
-        throw new Error("Solo puedes editar evaluaciones registradas por tu usuario.");
+    return withEvaluationWriteLock(id, async () => {
+      const current = await gasHandlers.getEvaluationRecordDetail(id);
+      if (!current) throw new Error(`No se encontro la evaluacion ${id}.`);
+      if (["supervisor", "coordinador"].includes(getRole(currentUser))) {
+        const currentOwner = normalizeText(current.auditorId || current.auditorUsuario);
+        if (!currentOwner || currentOwner !== normalizeText(currentUser.usuario)) {
+          throw new Error("Solo puedes editar evaluaciones registradas por tu usuario.");
+        }
       }
-    }
-    const auditor = await resolveEvaluationAuditor(payload, currentUser, current);
-    const attachments = Array.isArray(payload.attachments) ? payload.attachments : [];
-    const updated = await persistEvaluation({
-      ...current,
-      ...sanitizeRuntimePayload(payload),
-      ...auditor,
-      id,
-      idEvaluacion: id,
-      updatedBy: String(currentUser.usuario || "").trim(),
-      updatedAt: nowIso()
+      const auditor = await resolveEvaluationAuditor(payload, currentUser, current);
+      const attachments = Array.isArray(payload.attachments) ? payload.attachments : [];
+      const updated = await persistEvaluation({
+        ...current,
+        ...sanitizeRuntimePayload(payload),
+        ...auditor,
+        id,
+        idEvaluacion: id,
+        updatedBy: String(currentUser.usuario || "").trim(),
+        updatedAt: nowIso()
+      });
+      if (!attachments.length) {
+        const automaticFeedback = await ensureAutomaticFeedbackForEvaluation(updated, currentUser);
+        return automaticFeedback && automaticFeedback.id !== updated.feedbackId ? await persistEvaluation({...updated, feedbackId: automaticFeedback.id}) : updated;
+      }
+      const storageResult = await uploadAttachmentsWithFirebaseFallback(updated, attachments);
+      const savedFiles = [...(updated.files || []), ...(storageResult.savedFiles || [])];
+      const savedWithAttachments = await persistEvaluation({
+        ...buildFileFieldsFromSavedFiles(updated, savedFiles, storageResult),
+        estadoAdjuntos: storageResult.ok ? "completo" : "pendiente",
+        updatedAt: nowIso()
+      });
+      const automaticFeedback = await ensureAutomaticFeedbackForEvaluation(savedWithAttachments, currentUser);
+      return automaticFeedback ? await persistEvaluation({...savedWithAttachments, feedbackId: automaticFeedback.id}) : savedWithAttachments;
     });
-    if (!attachments.length) {
-      const automaticFeedback = await ensureAutomaticFeedbackForEvaluation(updated, currentUser);
-      return automaticFeedback ? await persistEvaluation({...updated, feedbackId: automaticFeedback.id}) : updated;
-    }
-    const storageResult = await uploadAttachmentsWithFirebaseFallback(updated, attachments);
-    const savedFiles = [...(updated.files || []), ...(storageResult.savedFiles || [])];
-    const savedWithAttachments = await persistEvaluation({
-      ...buildFileFieldsFromSavedFiles(updated, savedFiles, storageResult),
-      estadoAdjuntos: storageResult.ok ? "completo" : "pendiente",
-      updatedAt: nowIso()
-    });
-    const automaticFeedback = await ensureAutomaticFeedbackForEvaluation(savedWithAttachments, currentUser);
-    return automaticFeedback ? await persistEvaluation({...savedWithAttachments, feedbackId: automaticFeedback.id}) : savedWithAttachments;
   },
 
   async deleteEvaluationRecord(payload = {}) {

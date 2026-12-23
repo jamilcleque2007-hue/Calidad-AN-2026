@@ -819,28 +819,28 @@ async function loadEvaluationRecordDetail(id){
   return serverDetail && typeof serverDetail === "object" ? serverDetail : null;
 }
 
+async function writeEvaluationEntry(operation, payload){
+  return withRetryAsync(async () => {
+    try {
+      return await runGoogleScriptWithTimeout(operation, [payload], 25000);
+    } catch (error) {
+      if (!isRetryableNetworkError(error) || !payload.idEvaluacion || !payload.idempotencyKey) throw error;
+      const confirmed = await runGoogleScriptWithTimeout("confirmEvaluationWrite", [{
+        idEvaluacion:payload.idEvaluacion,
+        idempotencyKey:payload.idempotencyKey
+      }], 8000).catch(() => null);
+      if (confirmed) return confirmed;
+      throw error;
+    }
+  }, {retries:2,delayMs:1000,label:operation});
+}
+
 async function saveEvaluationEntry(payload){
-  try{
-    return await withRetryAsync(
-      () => runGoogleScriptWithTimeout("saveEvaluationRecord", [payload], 45000),
-      {retries:3,delayMs:1000,factor:3,label:"AppsScript/Firebase saveEvaluationRecord"}
-    );
-  }catch(err){
-    console.error("Error guardando evaluacion:", err);
-    throw err;
-  }
+  return writeEvaluationEntry("saveEvaluationRecord", payload);
 }
 
 async function updateEvaluationEntry(payload){
-  try{
-    return await withRetryAsync(
-      () => runGoogleScriptWithTimeout("updateEvaluationRecord", [payload], 45000),
-      {retries:3,delayMs:1000,factor:3,label:"AppsScript/Firebase updateEvaluationRecord"}
-    );
-  }catch(err){
-    console.error("Error actualizando evaluacion:", err);
-    throw err;
-  }
+  return writeEvaluationEntry("updateEvaluationRecord", payload);
 }
 
 async function deleteEvaluationEntry(payload){
@@ -5282,6 +5282,7 @@ function CommunicationsCenter({records,currentUser,onSave,onDelete,onAddComment,
   );
 }
 function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,currentUser,onSave,onUpdate,notify,platform}){
+  const draftEvaluationId = useRef("");
   const [form,setForm] = useState(null);
   const [evidenceFiles,setEvidenceFiles] = useState([]);
   const [audioFiles,setAudioFiles] = useState([]);
@@ -5326,7 +5327,10 @@ function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,current
   };
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      draftEvaluationId.current = "";
+      return;
+    }
     const sourceEvaluation = evaluationRecord || null;
     const ojtMode = isOjtEvaluationRecord(sourceEvaluation) || isOjtEvaluationRecord(feedbackRecord);
     setCurrentEvaluation(sourceEvaluation);
@@ -8271,7 +8275,7 @@ function App(){
     const saved = await saveEvaluationEntry({...payload,clientId:currentPlatformId,platformId:currentPlatformId,clientName:currentPlatformName,platformName:currentPlatformName});
     if (saved) {
       upsertEvaluationInState(saved);
-      await reloadFeedbackRecords();
+      void reloadFeedbackRecords().catch(error => console.warn("No se pudo actualizar Feedbacks:", error));
     }
     return saved;
   };
@@ -8280,7 +8284,7 @@ function App(){
     const saved = await updateEvaluationEntry({...payload,clientId:payload?.clientId || currentPlatformId,platformId:payload?.platformId || currentPlatformId,clientName:payload?.clientName || currentPlatformName,platformName:payload?.platformName || currentPlatformName});
     if (saved) {
       upsertEvaluationInState(saved);
-      await reloadFeedbackRecords();
+      void reloadFeedbackRecords().catch(error => console.warn("No se pudo actualizar Feedbacks:", error));
     }
     return saved;
   };
@@ -11738,10 +11742,13 @@ function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,current
         image: pendingEvidenceFiles.map(file => ({name:file.name,type:file.type,size:file.size}))
       });
       const evaluationDate = form.fechaEvaluacion ? new Date(form.fechaEvaluacion) : new Date();
+      if (!currentEvaluation?.id && !draftEvaluationId.current) {
+        draftEvaluationId.current = `${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3,"0")}`;
+      }
       const payload = {
         ...form,
-        idEvaluacion: currentEvaluation?.id || `${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3,"0")}`,
-        idempotencyKey: currentEvaluation?.idempotencyKey || `evaluation_${Date.now()}_${Math.random().toString(36).slice(2,10)}`,
+        idEvaluacion: currentEvaluation?.id || draftEvaluationId.current,
+        idempotencyKey: `evaluation_${Date.now()}_${Math.random().toString(36).slice(2,10)}`,
         asesorNombre: String(form.asesorNombre || "").trim().toUpperCase(),
         clientId: normalizeClientId(form.clientId || clientId),
         platformId: normalizeClientId(form.clientId || clientId),
@@ -11845,7 +11852,7 @@ function EvaluationModal({isOpen,onClose,feedbackRecord,evaluationRecord,current
       console.error("[NETWORK_FIREBASE_ERROR]",{service:"Backend/Firebase",method:"/api/rpc",idEvaluacion:currentEvaluation?.id || "",asesor:form.asesorNombre,...networkDetails});
       console.error("[SAVE_GENERAL_ERROR]", {message:err?.message || String(err), stack:err?.stack || ""});
       const userMessage = isRetryableNetworkError(err)
-        ? "No se pudo registrar la evaluacion por un problema de conexion. Intenta nuevamente."
+        ? "No se pudo confirmar el guardado. Reintenta desde esta misma ficha para conservar su ID."
         : (err?.message || "No se pudo guardar la evaluacion.");
       setSaveNotice({type:"error",message:userMessage});
       notify("e",userMessage);
