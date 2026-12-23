@@ -8955,11 +8955,98 @@ function getVisibleEvaluationRecords(currentUser, staffing, evaluationRecords){
     .filter(item => canViewEvaluationRecord(currentUser, staffing, item));
 }
 
+const evaluationExportDayFormatter = new Intl.DateTimeFormat("sv-SE", {
+  timeZone:APP_TIME_ZONE, year:"numeric", month:"2-digit", day:"2-digit"
+});
+
+function getEvaluationExportDay(record){
+  const value = record.fechaEvaluacion || record.createdAt || record.updatedAt;
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim();
+  const date = parseAppDate(value);
+  return date ? evaluationExportDayFormatter.format(date) : "";
+}
+
+function getEvaluationExportCampaign(record){
+  const campaign = String(record.campaign || record.managementTypeRuc || record.tipoGestionRuc || record.campana || record.campaña || "").trim();
+  return normalizeEntelRucType(campaign) || campaign || (isOjtEvaluationRecord(record) ? "OJT" : "");
+}
+
+function buildEvaluationExportWorkbook(xlsx,details){
+  const evaluations = [];
+  const items = [];
+  for (const detail of details) {
+    const record = normalizeHistoryEvaluationRecord(detail) || detail;
+    const id = String(record.idEvaluacion || record.id || "");
+    evaluations.push({
+      "ID evaluación":id,
+      "Fecha":formatFeedbackDate(record.fechaEvaluacion),
+      "Plataforma":record.clientName || record.platformName || getPlatformDisplayName(record.clientId || record.platformId),
+      "Campaña":getEvaluationExportCampaign(record),
+      "Modalidad":isOjtEvaluationRecord(record) ? "OJT" : "Operación",
+      "Tipo de ficha":record.tipoFicha || record.evaluationFormType,
+      "Tipo de gestión":record.tipoGestion,
+      "Estado":record.estadoEvaluacion,
+      "Asesor":record.asesorNombre,
+      "Auditor":record.auditorNombre || record.auditorId,
+      "Formador":record.formadorNombre,
+      "Supervisor":record.supervisor,
+      "Coordinador":record.coordinador,
+      "Puntaje total":record.puntajeLogrado ?? record.puntajeTotal ?? record.puntaje,
+      "Puntaje bruto":record.puntajeLogradoBruto,
+      "Peso aplicable":record.pesoAplicable,
+      "Resultado":record.resultadoGeneral,
+      "Cero tolerancia":record.appliesCeroTolerancia ? "Sí" : "No",
+      "Detalle auditado":record.detalleAuditadoGeneral,
+      "Oportunidad de mejora":record.oportunidadMejoraGeneral,
+      "Comentarios":record.comentarios || record.comentario,
+      "Observaciones":record.observaciones || record.observacionGeneral || record.observacion,
+      "Evidencia":record.evidenciaGeneral,
+      "Audio":record.audioLlamadaUrl,
+      "Imagen":record.imagenEvidenciaUrl,
+      "Fuente":record.fuente,
+      "ID feedback":record.feedbackId
+    });
+    const sections = [record.secciones,record.items,record.detalles,record.respuestas,record.atributos]
+      .find(group=>Array.isArray(group) && group.length) || [];
+    for (const [type,group] of [["Ítem evaluado",sections],["Cero tolerancia",record.zeroToleranceItems || []]]) {
+      for (const item of group.filter(Boolean)) {
+        items.push({
+          "ID evaluación":id,
+          "Tipo":type,
+          "Categoría":item.categoria || item.section || item.grupo,
+          "Ítem":item.nombreSeccion || item.subItem || item.item || item.atributo,
+          "Criterio":item.criterio || item.descripcion,
+          "Resultado":item.resultado || item.respuesta,
+          "Peso":item.pesoSub ?? item.peso,
+          "Puntaje":item.puntaje ?? item.score,
+          "Puntaje reponderado":item.puntajeReponderado ?? item.aporteReponderado,
+          "Detalle auditado":item.detalleAuditado,
+          "Oportunidad de mejora":item.oportunidadMejora,
+          "Comentarios":item.comentarios || item.comentario,
+          "Observaciones":item.observaciones || item.observacion,
+          "Evidencia":item.evidencia
+        });
+      }
+    }
+  }
+  const workbook = xlsx.utils.book_new();
+  xlsx.utils.book_append_sheet(workbook,xlsx.utils.json_to_sheet(evaluations),"Evaluaciones");
+  xlsx.utils.book_append_sheet(workbook,xlsx.utils.json_to_sheet(items),"Ítems evaluados");
+  return workbook;
+}
+
 function EvaluationsCenter({currentUser,evaluationRecords,staffing,users,onOpenEvaluation,onDeleteEvaluation,platformId}){
   const [saFolder,setSaFolder] = useState("");
   const [search,setSearch] = useState("");
   const [modeFilter,setModeFilter] = useState(() => String(currentUser?.rol || "").trim().toLowerCase() === "formador" ? "ojt" : "all");
   const [monitorFilter,setMonitorFilter] = useState("all");
+  const [dateFrom,setDateFrom] = useState("");
+  const [dateTo,setDateTo] = useState("");
+  const [campaignFilter,setCampaignFilter] = useState("");
+  const [exporting,setExporting] = useState(false);
+  const [exportError,setExportError] = useState("");
+  const canExport = ["admin","analista","supervisor"].includes(String(currentUser?.rol || "").trim().toLowerCase());
+  const invalidDateRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
   const [newEvaluationOpen,setNewEvaluationOpen] = useState(false);
   const [selectedAdvisor,setSelectedAdvisor] = useState("");
   const visibleEvaluationRecords = useMemo(() => getVisibleEvaluationRecords(currentUser, staffing, evaluationRecords), [evaluationRecords,currentUser,staffing]);
@@ -8968,9 +9055,20 @@ function EvaluationsCenter({currentUser,evaluationRecords,staffing,users,onOpenE
     .map(item => getImprovementQualityAnalystName(item))
     .filter(name => name && qualityRoleUsers.some(user => normalizeName(user?.nombre) === normalizeName(name) || normalizeLoginKey(user?.usuario) === normalizeLoginKey(name))))]
     .sort((a,b)=>String(a).localeCompare(String(b),"es",{sensitivity:"base"})), [visibleEvaluationRecords,qualityRoleUsers]);
+  const campaignOptions = useMemo(() => [...new Map(visibleEvaluationRecords
+    .map(getEvaluationExportCampaign)
+    .filter(Boolean)
+    .map(campaign => [normalizeComparableValue(campaign),campaign])).entries()]
+    .sort((a,b)=>a[1].localeCompare(b[1],"es")), [visibleEvaluationRecords]);
   const rows = useMemo(() => visibleEvaluationRecords
     .filter(item => modeFilter === "all" || (modeFilter === "ojt" ? isOjtEvaluationRecord(item) : !isOjtEvaluationRecord(item)))
     .filter(item => monitorFilter === "all" || getImprovementQualityAnalystName(item) === monitorFilter)
+    .filter(item => !campaignFilter || normalizeComparableValue(getEvaluationExportCampaign(item)) === campaignFilter)
+    .filter(item => {
+      if (!dateFrom && !dateTo) return true;
+      const date = getEvaluationExportDay(item);
+      return !invalidDateRange && date && (!dateFrom || date >= dateFrom) && (!dateTo || date <= dateTo);
+    })
     .filter(item => {
       const needle = search.trim().toLowerCase();
       if (!needle) return true;
@@ -8985,12 +9083,39 @@ function EvaluationsCenter({currentUser,evaluationRecords,staffing,users,onOpenE
       ].join(" ").toLowerCase().includes(needle);
     })
     .sort((a,b)=>getDateMs(b?.fechaEvaluacion || b?.updatedAt || b?.createdAt) - getDateMs(a?.fechaEvaluacion || a?.updatedAt || a?.createdAt)),
-    [visibleEvaluationRecords,search,modeFilter,monitorFilter]
+    [visibleEvaluationRecords,search,modeFilter,monitorFilter,campaignFilter,dateFrom,dateTo,invalidDateRange]
   );
 
   const openDetail = row => onOpenEvaluation(buildEvaluationEntryContext(row), row);
   const saFolders = [...new Map(rows.filter(row=>row.source==="speech_analytic"&&row.saImportId).map(row=>[row.saImportId,{id:row.saImportId,date:row.saImportedAt}])).values()].sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   const displayedRows = saFolder ? rows.filter(row=>row.saImportId===saFolder) : rows.filter(row=>!row.saImportId);
+  const exportRows = saFolder ? displayedRows : rows;
+  const exportExcel = async() => {
+    if (!canExport || exporting || !exportRows.length) return;
+    setExporting(true);
+    setExportError("");
+    try {
+      if (!window.XLSX) throw new Error("No se pudo cargar Excel. Recarga la página e inténtalo nuevamente.");
+      const details = [];
+      for (let offset = 0; offset < exportRows.length; offset += 4) {
+        const batch = await Promise.all(exportRows.slice(offset,offset + 4).map(async row => {
+          const id = row.id || row.idEvaluacion;
+          const detail = await runGoogleScriptWithTimeout("getEvaluationRecordDetail", [id], 45000);
+          if (!detail || !hasEvaluationDetailPayload(detail) || !isRecordVisibleForPlatform(detail,platformId) ||
+              !canViewEvaluationRecord(currentUser,staffing,detail) || isRecordForCeasedAdvisor(detail,staffing)) {
+            throw new Error(`No se pudo verificar el detalle de la evaluación ${id || "sin ID"}.`);
+          }
+          return detail;
+        }));
+        details.push(...batch);
+      }
+      XLSX.writeFile(buildEvaluationExportWorkbook(XLSX,details), "Evaluaciones.xlsx");
+    } catch (error) {
+      setExportError(error?.message || "No se pudo exportar el detalle de las evaluaciones.");
+    } finally {
+      setExporting(false);
+    }
+  };
   const canDeleteEvaluations = String(currentUser?.rol || "").trim().toLowerCase() === "admin";
   const activeAdvisorProfiles = useMemo(() => (staffing || [])
     .filter(Boolean)
@@ -9030,12 +9155,24 @@ function EvaluationsCenter({currentUser,evaluationRecords,staffing,users,onOpenE
             qualityMonitors.map(name=>h("option",{key:name,value:name},name))
           )
         ),
+        canExport && h(Fragment,null,
+          h("label",null,"Fecha desde",h("input",{type:"date",style:INP,value:dateFrom,max:dateTo || undefined,onChange:event=>setDateFrom(event.target.value)})),
+          h("label",null,"Fecha hasta",h("input",{type:"date",style:INP,value:dateTo,min:dateFrom || undefined,onChange:event=>setDateTo(event.target.value)})),
+          h("label",null,"Campaña",h("select",{style:SEL,value:campaignFilter,onChange:event=>setCampaignFilter(event.target.value)},
+            h("option",{value:""},"Todas las campañas"),
+            campaignOptions.map(([value,label])=>h("option",{key:value,value},label))
+          )),
+          h("button",{style:BTN("out"),disabled:exporting || !exportRows.length || invalidDateRange,onClick:exportExcel},
+            exporting ? "Exportando…" : "Exportar Excel")
+        ),
         h("div",{style:{minWidth:240}},
         h("div",{style:{fontSize:10,color:"#8b92a5",textTransform:"uppercase",letterSpacing:"0.1em",marginBottom:8,fontWeight:700}},"Buscar"),
         h("input",{style:INP,placeholder:"Asesor, auditor, nota o estado",value:search,onChange:ev=>setSearch(ev.target.value)})
         )
       )
     ),
+    (invalidDateRange || exportError) && h("p",{role:"alert",style:{color:THEME.accent}},
+      invalidDateRange ? "La fecha desde debe ser anterior o igual a la fecha hasta." : exportError),
     h("div",{style:{display:"flex",gap:12,marginBottom:20,flexWrap:"wrap"}},
       [["all","Todas"],["operacion","Operacion"],["ojt","OJT"]].map(item=>h("button",{key:item[0],style:{...BTN(modeFilter===item[0]?"p":"out"),padding:"10px 16px",color:modeFilter===item[0]?"#fff":"#8b92a5"},onClick:()=>setModeFilter(item[0])},item[1]))
     ),
