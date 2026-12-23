@@ -8977,6 +8977,19 @@ function buildEvaluationExportWorkbook(xlsx,details){
   for (const detail of details) {
     const record = normalizeHistoryEvaluationRecord(detail) || detail;
     const id = String(record.idEvaluacion || record.id || "");
+    const clientId = normalizeClientId(record.clientId || record.platformId || DEFAULT_PLATFORM_ID);
+    const formType = normalizeEvaluationFormType(record.evaluationFormType || record.tipoFicha || record.formType || "venta");
+    const storedSections = [record.secciones,record.items,record.detalles,record.respuestas,record.atributos]
+      .find(group => Array.isArray(group) && group.length) || [];
+    const sections = normalizeEvaluationSectionsForScoring(storedSections,formType,clientId);
+    const storedZeroTolerance = Array.isArray(record.zeroToleranceItems) ? record.zeroToleranceItems : [];
+    const zeroTolerance = record.source === "speech_analytic" && Array.isArray(record.zeroToleranceItems)
+      ? storedZeroTolerance
+      : getDefaultZeroToleranceItems(clientId).map(item => {
+        const stored = storedZeroTolerance.find(entry => normalizeName(entry?.subItem) === normalizeName(item.subItem));
+        return {...item,...stored};
+      });
+    const summary = calculateEvaluationSummary(sections,zeroTolerance,formType,clientId);
     evaluations.push({
       "ID evaluación":id,
       "Fecha":formatFeedbackDate(record.fechaEvaluacion),
@@ -8991,11 +9004,11 @@ function buildEvaluationExportWorkbook(xlsx,details){
       "Formador":record.formadorNombre,
       "Supervisor":record.supervisor,
       "Coordinador":record.coordinador,
-      "Puntaje total":record.puntajeLogrado ?? record.puntajeTotal ?? record.puntaje,
-      "Puntaje bruto":record.puntajeLogradoBruto,
-      "Peso aplicable":record.pesoAplicable,
-      "Resultado":record.resultadoGeneral,
-      "Cero tolerancia":record.appliesCeroTolerancia ? "Sí" : "No",
+      "Puntaje total":Number(summary.achievedWeight.toFixed(1)),
+      "Puntaje bruto":summary.rawAchievedWeight,
+      "Peso aplicable":Number(summary.applicableWeight.toFixed(1)),
+      "Resultado":summary.text,
+      "Cero tolerancia":summary.appliesCeroTolerancia ? "Sí" : "No",
       "Detalle auditado":record.detalleAuditadoGeneral,
       "Oportunidad de mejora":record.oportunidadMejoraGeneral,
       "Comentarios":record.comentarios || record.comentario,
@@ -9006,23 +9019,31 @@ function buildEvaluationExportWorkbook(xlsx,details){
       "Fuente":record.fuente,
       "ID feedback":record.feedbackId
     });
-    const sections = [record.secciones,record.items,record.detalles,record.respuestas,record.atributos]
-      .find(group=>Array.isArray(group) && group.length) || [];
-    for (const [type,group] of [["Ítem evaluado",sections],["Cero tolerancia",record.zeroToleranceItems || []]]) {
+    const scoredSections = formType === "mala_practica" ? [] : sections;
+    for (const [type,group] of [["Ítem evaluado",scoredSections],["Cero tolerancia",zeroTolerance]]) {
       for (const item of group.filter(Boolean)) {
+        const isZeroTolerance = type === "Cero tolerancia";
+        const result = normalizeComparableValue(item.resultado || item.respuesta);
+        const resultLabel = result === "cumple" ? "Cumple" : result === "no cumple" ? "No cumple" : result === "no aplica" || isZeroTolerance ? "No aplica" : "";
+        const weight = Number(item.pesoSub || 0);
+        const contribution = isZeroTolerance ? 0 : result === "cumple"
+          ? Number((weight * summary.redistributedFactor).toFixed(1))
+          : result === "no cumple" ? 0 : "No aplica";
         items.push({
           "ID evaluación":id,
           "Tipo":type,
           "Categoría":item.categoria || item.section || item.grupo,
-          "Ítem":item.nombreSeccion || item.subItem || item.item || item.atributo,
+          "Ítem":item.categoria || item.nombreSeccion || item.subItem,
+          "Subítem":item.nombreSeccion || item.subItem || item.item || item.atributo,
           "Criterio":item.criterio || item.descripcion,
-          "Resultado":item.resultado || item.respuesta,
-          "Peso":item.pesoSub ?? item.peso,
-          "Puntaje":item.puntaje ?? item.score,
-          "Puntaje reponderado":item.puntajeReponderado ?? item.aporteReponderado,
+          "Resultado":resultLabel,
+          "Peso del ítem (%)":isZeroTolerance ? 0 : Number(item.pesoItem || 0),
+          "Peso del subítem (%)":isZeroTolerance ? 0 : Number(weight.toFixed(1)),
+          "Puntaje":isZeroTolerance ? 0 : result === "cumple" ? weight : result === "no cumple" ? 0 : "",
+          "Aporte porcentual (%)":contribution,
           "Detalle auditado":item.detalleAuditado,
           "Oportunidad de mejora":item.oportunidadMejora,
-          "Comentarios":item.comentarios || item.comentario,
+          "Comentario individual":item.detalleAuditado || item.comentarios || item.comentario,
           "Observaciones":item.observaciones || item.observacion,
           "Evidencia":item.evidencia
         });
